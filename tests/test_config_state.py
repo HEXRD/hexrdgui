@@ -34,3 +34,31 @@ def test_settings_restore_single_item_lists(qapp: QApplication, tmp_path: Path) 
     state = HexrdConfig()._load_state_from_settings(settings)
     assert state['limited_cmaps_list'] == ['viridis']
     assert state['_imported_default_materials'] == []
+
+
+def test_loading_state_migrates_removed_pinhole_names(qapp: QApplication) -> None:
+    # State files from before the JHE model was removed use older names
+    config = HexrdConfig()
+    kwargs = {'pinhole_thickness': 0.075, 'pinhole_radius': 0.15}
+    try:
+        for old_type, new_type in [
+            ('RyggPinholeDistortion', 'PinholeDistortion'),
+            ('JHEPinholeDistortion', None),
+        ]:
+            config.custom_polar_tth_distortion_object_serialized = {
+                'active': False,
+                'serialized': {
+                    'name': '[Custom]',
+                    'pinhole_distortion_type': old_type,
+                    'pinhole_distortion_kwargs': dict(kwargs),
+                },
+            }
+            obj = config.saved_custom_polar_tth_distortion_object
+            if new_type is None:
+                assert obj is None
+            else:
+                assert obj.pinhole_distortion_type == new_type
+                assert obj.has_polar_pinhole_displacement_field
+    finally:
+        config.custom_polar_tth_distortion_object = None
+        config.saved_custom_polar_tth_distortion_object = None
