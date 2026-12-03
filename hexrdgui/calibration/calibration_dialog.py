@@ -53,6 +53,9 @@ class CalibrationDialog(QObject):
 
     pinhole_correction_settings_modified = Signal()
 
+    # Emitted when a parameter is edited in the tree view
+    params_modified = Signal()
+
     run = Signal()
     undo_run = Signal()
     finished = Signal()
@@ -851,6 +854,7 @@ class CalibrationDialog(QObject):
             model_class=self.tree_view_model_class,
         )
         self.tree_view.check_selection_index = 2
+        self.tree_view.dict_modified.connect(self.params_modified)
         self.ui.tree_view_layout.addWidget(self.tree_view)
 
         # Make the key section a little larger
