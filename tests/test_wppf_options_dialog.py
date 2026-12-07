@@ -469,3 +469,80 @@ def test_texture_model_follows_lattice_updates(
         obj.computespectrum()
     finally:
         HexrdConfig().remove_materials([name])
+
+
+def test_lebail_experimental_incoherent_model(
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setitem(HexrdConfig().config['calibration'], 'wppf', {})
+    tth = np.linspace(2, 30, 1400)
+    data = (tth, np.ma.array(np.full_like(tth, 200.0)))
+    monkeypatch.setattr(HexrdConfig(), 'last_unscaled_azimuthal_integral_data', data)
+    # The materials selected by default come from the visible powder overlays
+    overlay = SimpleNamespace(is_powder=True, visible=True, material_name='CeO2')
+    monkeypatch.setattr(HexrdConfig(), 'overlays', [overlay])
+
+    # Two column text file of 2theta and incoherent intensity
+    inc_data = np.column_stack((tth, np.linspace(1.0, 5.0, tth.size)))
+    data_file = tmp_path / 'incoherent.txt'
+    np.savetxt(data_file, inc_data)
+
+    dialog = WppfOptionsDialog()
+    qtbot.addWidget(dialog.ui)
+    dialog.use_statistical_weights = False
+    dialog.spline_points = [[3.0, 100.0], [29.0, 100.0]]
+    dialog.selected_materials = ['CeO2']
+    dialog.method = 'LeBail'
+    dialog.update_params()
+    dialog.ui.include_incoherent_model.setChecked(True)
+
+    # LeBail only allows the experimental model
+    w = dialog.ui.incoherent_model_type
+    assert w.currentText() == 'experimental'
+    assert not w.model().item(w.findText('computed')).isEnabled()
+
+    dialog.ui.incoherent_experimental_data_file.setText(str(data_file))
+    dialog.ui.incoherent_experimental_scale.setValue(2.5)
+
+    obj = dialog.wppf_object
+    expected = 2.5 * np.interp(obj.tth_list, inc_data[:, 0], inc_data[:, 1])
+    signal = obj.calculate_scaled_incoherent_signal('CeO2', 'synchrotron')
+    np.testing.assert_allclose(signal, expected)
+
+    # The summed incoherent intensity is in the saved plot
+    obj.computespectrum()
+    output = tmp_path / 'plot.h5'
+    dialog.write_data(output)
+    with h5py.File(output, 'r') as f:
+        np.testing.assert_allclose(f['incoherent_CeO2'][()], expected)
+
+    # The settings, including the data, survive a state file round trip
+    dialog.save_settings()
+    state_file = tmp_path / 'state.h5'
+    snapshot = {'config_calibration': HexrdConfig().config['calibration']}
+    with h5py.File(state_file, 'w') as f:
+        state._save_config(f, snapshot)
+    data_file.unlink()
+    with h5py.File(state_file, 'r') as f:
+        loaded = state._load_config(f)
+
+    monkeypatch.setitem(
+        HexrdConfig().config, 'calibration', loaded['config_calibration']
+    )
+    second = WppfOptionsDialog()
+    qtbot.addWidget(second.ui)
+    second.spline_points = [[3.0, 100.0], [29.0, 100.0]]
+    second.selected_materials = ['CeO2']
+    second.update_params()
+
+    assert second.method == 'LeBail'
+    assert second.ui.include_incoherent_model.isChecked()
+    assert second.ui.incoherent_model_type.currentText() == 'experimental'
+    assert second.ui.incoherent_experimental_scale.value() == pytest.approx(2.5)
+    assert second.ui.plot_incoherent.isEnabled()
+    signal = second.wppf_object.calculate_scaled_incoherent_signal(
+        'CeO2', 'synchrotron'
+    )
+    np.testing.assert_allclose(signal, expected)

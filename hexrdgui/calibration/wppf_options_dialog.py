@@ -18,6 +18,8 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal, SignalInstance
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -36,6 +38,7 @@ from hexrd.projections.polar import bin_polar_view
 from hexrd.utils.hkl import hkl_to_str
 from hexrd.wppf import LeBail, Rietveld
 from hexrd.wppf.amorphous import AMORPHOUS_MODEL_TYPES, Amorphous
+from hexrd.wppf.incoherent import INCOHERENT_MODEL_TYPES, Incoherent
 from hexrd.wppf.phase import Material_Rietveld
 from hexrd.wppf.tds import (
     TDS,
@@ -70,6 +73,7 @@ from hexrdgui.hexrd_config import HexrdConfig
 from hexrdgui.html_delegate import HtmlDelegate, aligned_sub_sup_html
 from hexrdgui.point_picker_dialog import PointPickerDialog
 from hexrdgui.select_items_dialog import SelectItemsDialog
+from hexrdgui.tree_views.dict_tree_view import DictTreeViewDialog
 from hexrdgui.tree_views.multi_column_dict_tree_view import (
     MultiColumnDictTreeView,
 )
@@ -106,6 +110,7 @@ class WppfOptionsDialog(QObject):
         self.populate_peakshape_methods()
         self.populate_amorphous_options()
         self.populate_tds_options()
+        self.populate_incoherent_options()
 
         self.dynamic_background_widgets: list[Any] = []
 
@@ -119,6 +124,7 @@ class WppfOptionsDialog(QObject):
         self.amorphous_experiment_files: list[Any] = []
         self._texture_settings = self._default_texture_settings
         self._tds_settings: dict[str, Any] = {}
+        self._incoherent_settings: dict[str, Any] = {}
 
         self.params = self.generate_params()
         self.initialize_tree_view()
@@ -158,6 +164,7 @@ class WppfOptionsDialog(QObject):
         self.ui.plot_background.toggled.connect(self.plot_background_toggled)
         self.ui.plot_amorphous.toggled.connect(self.plot_amorphous_toggled)
         self.ui.plot_tds.toggled.connect(self.plot_tds_toggled)
+        self.ui.plot_incoherent.toggled.connect(self.plot_incoherent_toggled)
         self.ui.edit_plot_style.pressed.connect(self.edit_plot_style)
         self.ui.pick_spline_points.clicked.connect(self.pick_spline_points)
         self.ui.show_difference_curve.toggled.connect(
@@ -218,6 +225,25 @@ class WppfOptionsDialog(QObject):
             self.save_tds_experimental_settings
         )
 
+        self.ui.selected_incoherent_material.currentIndexChanged.connect(
+            self.on_selected_incoherent_material_changed
+        )
+        self.ui.include_incoherent_model.toggled.connect(
+            self.on_include_incoherent_model_toggled
+        )
+        self.ui.incoherent_model_type.currentIndexChanged.connect(
+            self.on_incoherent_model_type_changed
+        )
+        self.ui.incoherent_select_experimental_data_file.clicked.connect(
+            self.on_incoherent_select_experimental_data_file_clicked
+        )
+        self.ui.incoherent_experimental_data_file.textChanged.connect(
+            self.save_incoherent_experimental_settings
+        )
+        self.ui.incoherent_experimental_scale.valueChanged.connect(
+            self.save_incoherent_experimental_settings
+        )
+
         self.ui.export_params.clicked.connect(self.export_params)
         self.ui.import_params.clicked.connect(self.import_params)
         self.ui.reset_params_to_defaults.clicked.connect(self.reset_params)
@@ -232,6 +258,11 @@ class WppfOptionsDialog(QObject):
     def on_method_changed(self) -> None:
         self.update_params()
         self.update_enable_states()
+        if self.method != 'Rietveld':
+            # LeBail only allows the experimental incoherent model
+            for settings in self.incoherent_settings.values():
+                settings['model_type'] = 'experimental'
+        self.update_incoherent_gui()
 
     def update_enable_states(self) -> None:
         has_object = self._wppf_object is not None
@@ -287,6 +318,7 @@ class WppfOptionsDialog(QObject):
 
         self.update_texture_model_enable_states()
         self.update_tds_enabled()
+        self.update_incoherent_enabled()
 
     def populate_background_methods(self) -> None:
         self.ui.background_method.addItems(list(background_methods.keys()))
@@ -324,6 +356,12 @@ class WppfOptionsDialog(QObject):
 
             if prev in types:
                 w.setCurrentIndex(types.index(prev))
+
+    def populate_incoherent_options(self) -> None:
+        w = self.ui.incoherent_model_type
+        with block_signals(w):
+            w.clear()
+            w.addItems(list(INCOHERENT_MODEL_TYPES))
 
     def save_plot(self) -> None:
         obj = self._wppf_object
@@ -384,6 +422,20 @@ class WppfOptionsDialog(QObject):
                     )
 
             data['tds'] = tds_dict
+
+        if (
+            isinstance(obj, (LeBail, Rietveld))
+            and obj.incoherent_model is not None
+            and obj.incoherent_model.incoherent_models
+        ):
+            # Per-phase incoherent intensities, summed over wavelengths,
+            # next to the per-phase intensities: incoherent_<phase>
+            incoherent_models = obj.incoherent_model.incoherent_models
+            for p in incoherent_models:
+                data[f'incoherent_{p}'] = sum(
+                    obj.calculate_scaled_incoherent_signal(p, w)
+                    for w in incoherent_models[p]
+                )
 
         # Delete the file if it already exists
         if filename.exists():
@@ -530,6 +582,31 @@ class WppfOptionsDialog(QObject):
                     msg = f'Failed to load amorphous experiment file: {e}'
                     raise Exception(msg)
 
+        if self.any_incoherent_models_enabled:
+            for mat_name, settings in self.incoherent_settings.items():
+                if not self.incoherent_model_is_used(settings):
+                    continue
+
+                if settings.get('model_type', 'computed') != 'experimental':
+                    continue
+
+                path = settings['experimental']['data_file']
+                if not path:
+                    msg = (
+                        'An experimental incoherent scattering data file '
+                        f'must be selected for material "{mat_name}"'
+                    )
+                    raise Exception(msg)
+
+                try:
+                    load_incoherent_data(settings['experimental'])
+                except Exception as e:
+                    msg = (
+                        'Failed to load experimental incoherent scattering '
+                        f'file for material "{mat_name}": {e}'
+                    )
+                    raise Exception(msg)
+
         # For example, fixed phase fractions that sum to more than one
         stick_breaking.validate(self.params, fraction_groups(self.params))
 
@@ -627,6 +704,7 @@ class WppfOptionsDialog(QObject):
         self._selected_materials = v
         self.update_texture_material_options()
         self.update_tds_material_options()
+        self.update_incoherent_material_options()
 
     @property
     def materials(self) -> list[Material]:
@@ -937,6 +1015,14 @@ class WppfOptionsDialog(QObject):
         self.ui.plot_tds.setChecked(b)
 
     @property
+    def plot_incoherent(self) -> bool:
+        return self.ui.plot_incoherent.isChecked()
+
+    @plot_incoherent.setter
+    def plot_incoherent(self, b: bool) -> None:
+        self.ui.plot_incoherent.setChecked(b)
+
+    @property
     def lebail_intensities(self) -> dict | None:
         # LeBail intensities per phase and wavelength, saved with the hkls
         # so they can be matched by hkl when loaded.
@@ -1077,6 +1163,7 @@ class WppfOptionsDialog(QObject):
             'plot_background',
             'plot_amorphous',
             'plot_tds',
+            'plot_incoherent',
             'include_amorphous',
             'amorphous_model',
             'num_amorphous_peaks',
@@ -1088,6 +1175,7 @@ class WppfOptionsDialog(QObject):
             'max_tth',
             'texture_settings',
             'tds_settings',
+            'incoherent_settings',
             'lebail_intensities',
         ]
         for key in keys:
@@ -1118,10 +1206,14 @@ class WppfOptionsDialog(QObject):
     def plot_tds_toggled(self) -> None:
         HexrdConfig().display_wppf_tds = self.plot_tds
 
+    def plot_incoherent_toggled(self) -> None:
+        HexrdConfig().display_wppf_incoherent = self.plot_incoherent
+
     def edit_plot_style(self) -> None:
         dialog = WppfStylePicker(
             amorphous_visible=self.include_amorphous,
             tds_visible=self.any_tds_models_enabled,
+            incoherent_visible=self.any_incoherent_models_enabled,
             parent=self.ui,
         )
         dialog.exec()
@@ -1132,6 +1224,7 @@ class WppfOptionsDialog(QObject):
             self.ui.plot_background,
             self.ui.plot_amorphous,
             self.ui.plot_tds,
+            self.ui.plot_incoherent,
             self.ui.show_difference_curve,
             self.ui.show_difference_as_percent,
         ]
@@ -1140,6 +1233,7 @@ class WppfOptionsDialog(QObject):
             self.plot_background = HexrdConfig().display_wppf_background
             self.plot_amorphous = HexrdConfig().display_wppf_amorphous
             self.plot_tds = HexrdConfig().display_wppf_tds
+            self.plot_incoherent = HexrdConfig().display_wppf_incoherent
 
             self.show_difference_curve = HexrdConfig().show_wppf_difference_axis
             self.show_difference_as_percent = (
@@ -1152,8 +1246,10 @@ class WppfOptionsDialog(QObject):
         self.update_enable_states()
         self.update_texture_material_options()
         self.update_tds_material_options()
+        self.update_incoherent_material_options()
         self.update_texture_gui()
         self.update_tds_gui()
+        self.update_incoherent_gui()
 
     def update_background_parameters(self) -> None:
         if self.background_method == self._prev_background_method:
@@ -1870,6 +1966,7 @@ class WppfOptionsDialog(QObject):
             'plot_background',
             'plot_amorphous',
             'plot_tds',
+            'plot_incoherent',
         ]
         return [getattr(self.ui, x) for x in names]
 
@@ -1907,6 +2004,10 @@ class WppfOptionsDialog(QObject):
             self.bind_texture_models_to_phases(obj)
         else:
             self._seed_lebail_intensities(obj)
+
+        # Both LeBail and Rietveld can have an incoherent model
+        # (LeBail only the experimental one)
+        self.set_incoherent_model(obj)
 
         return obj
 
@@ -2029,6 +2130,7 @@ class WppfOptionsDialog(QObject):
 
         # Update the Rietveld TDS model, if applicable
         self.update_rietveld_tds_model()
+        self.update_incoherent_model()
 
         if isinstance(obj, Rietveld):
             self.bind_texture_models_to_phases(obj)
@@ -3150,6 +3252,266 @@ class WppfOptionsDialog(QObject):
 
         # Set the TDS model. The smoothing will be updated automatically.
         obj.tds_model = tds
+
+    @property
+    def incoherent_settings(self) -> dict:
+        return self._incoherent_settings
+
+    @incoherent_settings.setter
+    def incoherent_settings(self, v: dict) -> None:
+        self._incoherent_settings = v
+
+        # Remove materials that are not selected materials
+        self.prune_invalid_incoherent_materials()
+        self.update_incoherent_gui()
+
+    def prune_invalid_incoherent_materials(self) -> None:
+        valid_mats = self.selected_materials
+        for name in list(self.incoherent_settings):
+            if name not in valid_mats:
+                self.incoherent_settings.pop(name)
+
+    @property
+    def selected_incoherent_material(self) -> str:
+        return self.ui.selected_incoherent_material.currentText()
+
+    def update_incoherent_material_options(self) -> None:
+        valid_mats = self.selected_materials
+
+        w = self.ui.selected_incoherent_material
+        prev_selected = w.currentText()
+        with block_signals(w):
+            w.clear()
+            w.addItems(valid_mats)
+            if prev_selected in valid_mats:
+                w.setCurrentText(prev_selected)
+
+        self.prune_invalid_incoherent_materials()
+        self.on_selected_incoherent_material_changed()
+
+    def on_selected_incoherent_material_changed(self) -> None:
+        self.update_incoherent_gui()
+
+    def incoherent_setup_default_material_if_missing(self) -> None:
+        # Keep the settings in the config, so they are written to a state
+        # file even before a run saves the other settings
+        config = HexrdConfig().config['calibration'].setdefault('wppf', {})
+        config['incoherent_settings'] = self.incoherent_settings
+
+        mat_name = self.selected_incoherent_material
+        settings = self.incoherent_settings.setdefault(mat_name, {})
+        # Older settings only have 'enabled'
+        settings.setdefault('enabled', False)
+        settings.setdefault('model_type', 'computed')
+        settings.setdefault('experimental', {'data_file': ''})
+        settings['experimental'].setdefault('dataset', '')
+        settings['experimental'].setdefault('scale', 1.0)
+
+    def on_include_incoherent_model_toggled(self) -> None:
+        self.incoherent_setup_default_material_if_missing()
+        settings = self.incoherent_settings[self.selected_incoherent_material]
+        settings['enabled'] = self.ui.include_incoherent_model.isChecked()
+        if self.method != 'Rietveld':
+            # LeBail only allows the experimental incoherent model
+            settings['model_type'] = 'experimental'
+        self.update_incoherent_gui()
+
+    def on_incoherent_model_type_changed(self) -> None:
+        self.incoherent_setup_default_material_if_missing()
+        settings = self.incoherent_settings[self.selected_incoherent_material]
+        settings['model_type'] = self.ui.incoherent_model_type.currentText()
+        self.update_incoherent_gui()
+
+    def on_incoherent_select_experimental_data_file_clicked(self) -> None:
+        default_path = self.ui.incoherent_experimental_data_file.text()
+        if not default_path:
+            default_path = HexrdConfig().working_dir
+
+        selected_file, _ = QFileDialog.getOpenFileName(
+            self.ui,
+            'Select Experimental Incoherent Scattering File',
+            default_path,
+            'Data files (*.xy *.txt *.dat *.h5 *.hdf5);;All files (*)',
+        )
+
+        if not selected_file:
+            return
+
+        dataset = ''
+        if Path(selected_file).suffix in HDF5_EXTENSIONS:
+            # Pick the n x 2 (2theta, intensity) dataset in the file
+            data: dict[str, Any] = {}
+            with h5py.File(selected_file, 'r') as f:
+                unwrap_h5_to_dict(f, data)
+
+            dialog = DictTreeViewDialog(data, self.ui)
+            dialog.setWindowTitle('Select Incoherent Scattering Dataset')
+            dialog.editable = False
+            dialog.set_single_selection_mode()
+            dialog.expand_rows()
+            buttons = (
+                QDialogButtonBox.StandardButton.Ok
+                | QDialogButtonBox.StandardButton.Cancel
+            )
+            button_box = QDialogButtonBox(buttons, dialog)
+            button_box.accepted.connect(dialog.accept)
+            button_box.rejected.connect(dialog.reject)
+            dialog.layout().addWidget(button_box)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+
+            items = dialog.selected_items
+            if not items or items[0].child_count() > 0:
+                msg = 'A dataset must be selected'
+                QMessageBox.critical(self.ui, 'HEXRD', msg)
+                return
+
+            path = dialog.tree_view.model().path_to_item(items[0])
+            dataset = '/'.join(str(x) for x in path)
+
+        HexrdConfig().working_dir = str(Path(selected_file).parent)
+        self.incoherent_setup_default_material_if_missing()
+        settings = self.incoherent_settings[self.selected_incoherent_material]
+        settings['experimental']['dataset'] = dataset
+        self.ui.incoherent_experimental_data_file.setText(selected_file)
+
+    def save_incoherent_experimental_settings(self) -> None:
+        self.incoherent_setup_default_material_if_missing()
+        settings = self.incoherent_settings[self.selected_incoherent_material]
+        data_file = self.ui.incoherent_experimental_data_file.text()
+        settings['experimental']['data_file'] = data_file
+        scale = self.ui.incoherent_experimental_scale.value()
+        settings['experimental']['scale'] = scale
+
+    def update_incoherent_enabled(self) -> None:
+        # LeBail only supports the experimental incoherent model, so the
+        # computed model is grayed out for it
+        is_rietveld = self.method == 'Rietveld'
+        w = self.ui.incoherent_model_type
+        for i in range(w.count()):
+            if w.itemText(i) != 'experimental':
+                w.model().item(i).setEnabled(is_rietveld)
+
+    def update_incoherent_gui(self) -> None:
+        self.update_incoherent_enabled()
+        self.incoherent_setup_default_material_if_missing()
+        settings = self.incoherent_settings[self.selected_incoherent_material]
+
+        is_enabled = settings['enabled']
+        model_type = settings['model_type']
+
+        with block_signals(self.ui.include_incoherent_model):
+            self.ui.include_incoherent_model.setChecked(is_enabled)
+
+        with block_signals(self.ui.incoherent_model_type):
+            self.ui.incoherent_model_type.setCurrentText(model_type)
+
+        with block_signals(self.ui.incoherent_experimental_data_file):
+            self.ui.incoherent_experimental_data_file.setText(
+                settings['experimental']['data_file']
+            )
+
+        with block_signals(self.ui.incoherent_experimental_scale):
+            self.ui.incoherent_experimental_scale.setValue(
+                settings['experimental']['scale']
+            )
+
+        self.ui.incoherent_model_type_label.setEnabled(is_enabled)
+        self.ui.incoherent_model_type.setEnabled(is_enabled)
+        self.ui.incoherent_experimental_settings_group.setVisible(
+            is_enabled and model_type == 'experimental'
+        )
+
+        self.ui.plot_incoherent.setEnabled(self.any_incoherent_models_enabled)
+
+    def incoherent_model_is_used(self, settings: dict) -> bool:
+        # LeBail only supports the experimental incoherent model
+        if not settings.get('enabled', False):
+            return False
+
+        return (
+            self.method == 'Rietveld'
+            or settings.get('model_type', 'computed') == 'experimental'
+        )
+
+    @property
+    def any_incoherent_models_enabled(self) -> bool:
+        return any(
+            self.incoherent_model_is_used(x) for x in self.incoherent_settings.values()
+        )
+
+    def update_incoherent_model(self) -> None:
+        if self._wppf_object is None:
+            # Nothing to do
+            return
+
+        self.set_incoherent_model(self._wppf_object)
+
+    def set_incoherent_model(self, obj: LeBail | Rietveld) -> None:
+        if not self.any_incoherent_models_enabled:
+            obj.incoherent_model = None
+            return
+
+        # The experimental model reads its data (2theta, intensity) from a file.
+        # Until a file is selected, the material is not modeled (validate()
+        # stops a run in that case).
+        model_type = {}
+        model_data = {}
+        scale = {}
+        skip = []
+        for mat_name, settings in self.incoherent_settings.items():
+            if not self.incoherent_model_is_used(settings):
+                continue
+
+            if settings.get('model_type', 'computed') == 'experimental':
+                data_file = settings['experimental']['data_file']
+                if not data_file:
+                    skip.append(mat_name)
+                    continue
+
+                model_type[mat_name] = 'experimental'
+                model_data[mat_name] = load_incoherent_data(settings['experimental'])
+                scale[mat_name] = settings['experimental'].get('scale', 1.0)
+
+        # Build the model from the WPPF phases, so refined lattice
+        # parameters and occupancies are used. Then keep only the
+        # materials that should be modeled.
+        incoherent = Incoherent(
+            phases=obj.phases,
+            tth=obj.tth_list,
+            model_type=model_type,
+            model_data=model_data,
+            scale=scale,
+        )
+        for mat_name in list(incoherent.incoherent_models):
+            settings = self.incoherent_settings.get(mat_name, {})
+            if not self.incoherent_model_is_used(settings) or mat_name in skip:
+                incoherent.incoherent_models.pop(mat_name)
+
+        obj.incoherent_model = incoherent
+
+
+HDF5_EXTENSIONS = ('.h5', '.hdf5')
+
+
+def load_incoherent_data(settings: dict) -> np.ndarray:
+    # n x 2 (2theta, intensity) from a two column text file, or from the
+    # selected dataset of an HDF5 file
+    data_file = settings['data_file']
+    if not Path(data_file).exists() and 'data' in settings:
+        # The data is saved with the state file, so it is still available
+        # when the data file is not
+        return settings['data']
+
+    if Path(data_file).suffix in HDF5_EXTENSIONS:
+        with h5py.File(data_file, 'r') as f:
+            data = f[settings['dataset']][()]
+    else:
+        data = np.loadtxt(data_file)
+
+    # Keep a copy in the settings, so it is written to the state file
+    settings['data'] = data
+    return data
 
 
 def generate_params(

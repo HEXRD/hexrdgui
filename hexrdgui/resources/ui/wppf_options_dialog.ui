@@ -439,6 +439,16 @@
              </property>
             </widget>
            </item>
+           <item row="3" column="2">
+            <widget class="QCheckBox" name="plot_incoherent">
+             <property name="toolTip">
+              <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Include plot of the incoherent scattering model (default: magenta dotted line) in the lineout. The background is added to the incoherent model automatically.&lt;/p&gt;&lt;p&gt;The style of the incoherent scattering plot can be edited by clicking &amp;quot;Edit Plot Style&amp;quot;.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+             </property>
+             <property name="text">
+              <string>Plot incoherent scattering?</string>
+             </property>
+            </widget>
+           </item>
           </layout>
          </item>
          <item row="1" column="0">
@@ -1097,6 +1107,142 @@
          </item>
         </layout>
        </widget>
+       <widget class="QWidget" name="incoherent_tab">
+        <attribute name="title">
+         <string>Incoherent Scattering</string>
+        </attribute>
+        <layout class="QGridLayout" name="incoherent_tab_layout">
+         <item row="0" column="0">
+          <widget class="QLabel" name="incoherent_label">
+           <property name="text">
+            <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;&lt;span style=&quot; font-weight:700;&quot;&gt;Incoherent Scattering&lt;/span&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="selected_incoherent_material_label">
+           <property name="text">
+            <string>Incoherent Scattering Settings for Material:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="QComboBox" name="selected_incoherent_material"/>
+         </item>
+         <item row="2" column="0" colspan="2">
+          <widget class="QGroupBox" name="incoherent_material_group">
+           <property name="title">
+            <string/>
+           </property>
+           <layout class="QGridLayout" name="incoherent_material_group_layout">
+            <item row="0" column="0">
+             <layout class="QHBoxLayout" name="incoherent_model_layout">
+              <item>
+               <widget class="QCheckBox" name="include_incoherent_model">
+                <property name="toolTip">
+                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Add the incoherent (Compton) scattering of this material to the computed lineout.&lt;/p&gt;&lt;p&gt;&quot;computed&quot;: computed from the composition and unit cell of the material and put on the same scale as the Bragg peaks.&lt;/p&gt;&lt;p&gt;&quot;experimental&quot;: read from a data file of 2θ (degrees) and intensity, and added to the lineout as is. This is the only model available for LeBail.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                </property>
+                <property name="text">
+                 <string>Include incoherent scattering model for this material?</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="incoherent_model_type_label">
+                <property name="text">
+                 <string>Model Type:</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QComboBox" name="incoherent_model_type"/>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item row="3" column="0" colspan="2">
+          <widget class="QGroupBox" name="incoherent_experimental_settings_group">
+           <property name="title">
+            <string/>
+           </property>
+           <layout class="QGridLayout" name="incoherent_experimental_settings_layout">
+            <item row="0" column="0">
+             <layout class="QHBoxLayout" name="incoherent_experimental_data_file_layout">
+              <item>
+               <widget class="QLabel" name="incoherent_experimental_data_file_label">
+                <property name="toolTip">
+                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Two column text file of 2θ (degrees) and incoherent intensity, or an HDF5 file with an n x 2 dataset of the same (the dataset is selected after the file). The intensity is interpolated onto the 2θ values of the lineout, multiplied by the scale factor, and added to the lineout. It is zero outside the 2θ range of the data.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                </property>
+                <property name="text">
+                 <string>Experiment data file (2θ, intensity):</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLineEdit" name="incoherent_experimental_data_file"/>
+              </item>
+              <item>
+               <widget class="QPushButton" name="incoherent_select_experimental_data_file">
+                <property name="text">
+                 <string>Select</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item row="1" column="0">
+             <layout class="QHBoxLayout" name="incoherent_experimental_scale_layout">
+              <item>
+               <widget class="QLabel" name="incoherent_experimental_scale_label">
+                <property name="toolTip">
+                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Scale the experimental incoherent scattering data by this factor before applying it to the lineout.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                </property>
+                <property name="text">
+                 <string>Scale Factor:</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="ScientificDoubleSpinBox" name="incoherent_experimental_scale">
+                <property name="toolTip">
+                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Scale the experimental incoherent scattering data by this factor before applying it to the lineout.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                </property>
+                <property name="decimals">
+                 <number>8</number>
+                </property>
+                <property name="minimum">
+                 <double>-10000000.000000000000000</double>
+                </property>
+                <property name="maximum">
+                 <double>100000000.000000000000000</double>
+                </property>
+                <property name="value">
+                 <double>1.000000000000000</double>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item row="4" column="0" colspan="2">
+          <spacer name="incoherent_vertical_spacer">
+           <property name="orientation">
+            <enum>Qt::Vertical</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>0</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </widget>
       </widget>
      </item>
     </layout>
@@ -1157,6 +1303,12 @@
   <tabstop>tds_select_experimental_data_file</tabstop>
   <tabstop>tds_experimental_scale</tabstop>
   <tabstop>tds_experimental_shift</tabstop>
+  <tabstop>selected_incoherent_material</tabstop>
+  <tabstop>include_incoherent_model</tabstop>
+  <tabstop>incoherent_model_type</tabstop>
+  <tabstop>incoherent_experimental_data_file</tabstop>
+  <tabstop>incoherent_select_experimental_data_file</tabstop>
+  <tabstop>incoherent_experimental_scale</tabstop>
   <tabstop>export_params</tabstop>
   <tabstop>import_params</tabstop>
   <tabstop>reset_params_to_defaults</tabstop>
@@ -1166,6 +1318,7 @@
   <tabstop>undo_last_run</tabstop>
   <tabstop>run_button</tabstop>
   <tabstop>plot_tds</tabstop>
+  <tabstop>plot_incoherent</tabstop>
   <tabstop>tab_widget</tabstop>
  </tabstops>
  <resources/>
