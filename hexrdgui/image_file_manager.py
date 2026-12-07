@@ -132,16 +132,6 @@ class ImageFileManager(metaclass=Singleton):
             images[name] = self.open_file(f, options)
         return images
 
-    def load_images(self, detectors: Any, file_names: Any, options: Any = None) -> None:
-        images = self.open_images(detectors, file_names, options)
-        ims_dict = HexrdConfig().imageseries_dict
-        ims_dict.clear()
-        ims_dict.update(images)
-
-        # Save the path if it should be remembered
-        if self.remember:
-            HexrdConfig().hdf5_path = self.path
-
     def open_file(self, f: Any, options: Any = None) -> Any:
         # f could be either a file or numpy array
         ext = os.path.splitext(f)[1] if isinstance(f, str) else None
