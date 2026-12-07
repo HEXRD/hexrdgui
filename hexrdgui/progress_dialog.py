@@ -8,8 +8,11 @@ from hexrdgui.ui_loader import UiLoader
 class ProgressDialog(QObject):
     cancel_clicked = Signal()
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(
+        self, parent: QObject | None = None, *, close_on_cancel: bool = True
+    ) -> None:
         super().__init__(parent)
+        self.close_on_cancel = close_on_cancel
 
         loader = UiLoader()
         self.ui = loader.load_file(
@@ -48,7 +51,11 @@ class ProgressDialog(QObject):
         self.ui.cancel_button_box.rejected.connect(self.on_cancel_clicked)
 
     def on_cancel_clicked(self) -> None:
-        self.reject()
+        if self.close_on_cancel:
+            self.reject()
+        else:
+            self.ui.cancel_button_box.setEnabled(False)
+            self.setWindowTitle('Cancelling...')
         self.cancel_clicked.emit()
 
     def show_messages_widget(self) -> None:
@@ -58,7 +65,7 @@ class ProgressDialog(QObject):
         self.messages_widget.clear_text()
 
     def shrink_later(self) -> None:
-        QTimer.singleShot(0, lambda: self.ui.adjustSize())
+        QTimer.singleShot(0, self.ui.adjustSize)
 
     # We are copying some of the functions of QProgressDialog to ease
     # the transition to this...

@@ -6,6 +6,7 @@ import time
 import glob
 import weakref
 from concurrent.futures import ThreadPoolExecutor, Future
+from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
 
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 from hexrd import imageseries
 from hexrd.imageseries.omega import OmegaImageSeries
 
-from hexrdgui.async_worker import AsyncWorker
+from hexrdgui.async_worker import AsyncWorker, AsyncWorkerCancelled, check_cancelled
 from hexrdgui.hexrd_config import HexrdConfig
 from hexrdgui.image_file_manager import ImageFileManager
 from hexrdgui.progress_dialog import ProgressDialog
@@ -48,6 +49,32 @@ class NoEmptyFramesException(Exception):
     pass
 
 
+@dataclass
+class _ProcessedImages:
+    images: dict[str, Any]
+    detector_shapes: dict[str, tuple[int, int]]
+    unaggregated: dict[str, Any] | None
+    hdf5_path: list | None
+
+
+class _CancellableFrames:
+    """Check for cancellation when a statistic reads a frame."""
+
+    def __init__(self, images: Any, check_cancelled: Callable[[], None]) -> None:
+        self._images = images
+        self._check_cancelled = check_cancelled
+
+    def __len__(self) -> int:
+        return len(self._images)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._images, name)
+
+    def __getitem__(self, key: Any) -> Any:
+        self._check_cancelled()
+        return self._images[key]
+
+
 class ImageLoadManager(QObject, metaclass=QSingleton):
     # Emitted when new images are loaded
     progress_text = Signal(str)
@@ -63,6 +90,12 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         super().__init__(None)
         self.transformed_images = False
         self.progress_dialog: ProgressDialog | None = None
+        self._worker: AsyncWorker | None = None
+        self._processing_succeeded = False
+        self._reset_frame_index = False
+        self.files: Any = []
+        self.empty_frames = 0
+        self.data: Any = {}
         self._ui_parent_ref: weakref.ref[QWidget] | None = None
 
     @property
@@ -178,14 +211,17 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         files: Any = None,
         data: Any = None,
         ui_parent: QWidget | None = None,
+        *,
+        cancellable: bool = False,
         **kwargs: Any,
-    ) -> None:
-        # Make sure this is reset to zero when data is being read
-        HexrdConfig().current_imageseries_idx = 0
+    ) -> bool:
+        if self._worker is not None:
+            return False
 
         # When this is pressed read in a complete set of data for all detectors.
         # Run the imageseries processing in a background thread and display a
         # loading dialog
+        previous_inputs = self.files, self.empty_frames, self.data
         if files:
             self.parent_dir = HexrdConfig().images_dir
             self.files = files
@@ -193,29 +229,67 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         self.data = {} if data is None else data
         self.ui_parent = ui_parent
         self.set_state(kwargs.get('state', None))
-        self.begin_processing(kwargs.get('postprocess', False))
+        loaded = self.begin_processing(
+            kwargs.get('postprocess', False),
+            cancellable=cancellable,
+            reset_frame_index=True,
+        )
+        if not loaded:
+            self.files, self.empty_frames, self.data = previous_inputs
+        return loaded
 
-    def begin_processing(self, postprocess: bool = False) -> None:
+    def begin_processing(
+        self,
+        postprocess: bool = False,
+        *,
+        cancellable: bool = False,
+        reset_frame_index: bool = False,
+    ) -> bool:
+        if self._worker is not None:
+            return False
+
         self.update_status = HexrdConfig().live_update
-        self.live_update_status.emit(False)
+        was_transformed = self.transformed_images
+        self._processing_succeeded = False
+        self._reset_frame_index = reset_frame_index
 
-        # Create threads and loading dialog
-        progress_dialog = ProgressDialog(self.ui_parent)
+        progress_dialog = ProgressDialog(self.ui_parent, close_on_cancel=False)
         progress_dialog.setWindowTitle('Loading Processed Imageseries')
-        self.progress_text.connect(progress_dialog.setLabelText)
+        progress_dialog.cancel_visible = cancellable
+        progress_dialog.setValue(0)
         self.progress_dialog = progress_dialog
 
-        # Start processing in background
         worker = AsyncWorker(self.process_ims, postprocess)
-        self.thread_pool.start(worker)
-
+        self._worker = worker
+        progress_dialog.cancel_clicked.connect(worker.cancel)
+        self.progress_text.connect(progress_dialog.setLabelText)
         worker.signals.progress.connect(progress_dialog.setValue)
-        # On completion load imageseries nd close loading dialog
-        worker.signals.result.connect(self.finish_processing_ims)
+        worker.signals.result.connect(self._commit_processed_images)
         worker.signals.error.connect(self.on_process_ims_error)
         worker.signals.finished.connect(progress_dialog.accept)
-        progress_dialog.exec()
-        self.progress_dialog = None
+
+        self.live_update_status.emit(False)
+        try:
+            self.thread_pool.start(worker)
+            progress_dialog.exec()
+        finally:
+            loaded = self._processing_succeeded
+            self.progress_text.disconnect(progress_dialog.setLabelText)
+            self.progress_dialog = None
+            self._worker = None
+            progress_dialog.messages_widget.release_output()
+            progress_dialog.ui.deleteLater()
+            progress_dialog.deleteLater()
+            if not loaded:
+                self.transformed_images = was_transformed
+                self.live_update_status.emit(self.update_status)
+
+        return loaded
+
+    def _check_aggregation_cancelled(self) -> None:
+        # The aggregation threads run outside the AsyncWorker thread.
+        if self._worker is not None and self._worker.cancelled:
+            raise AsyncWorkerCancelled
 
     def set_state(
         self,
@@ -231,10 +305,14 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         self,
         postprocess: bool,
         update_progress: Callable[[int], None],
-    ) -> None:
+    ) -> _ProcessedImages:
+        check_cancelled()
         self.update_progress = update_progress
         self.update_progress(0)
 
+        # Keep the displayed images and detector geometry intact until success.
+        ims_dict = HexrdConfig().imageseries_dict.copy()
+        hdf5_path = None
         if not postprocess:
             # Open selected images as imageseries
             self.parent_dir = HexrdConfig().images_dir
@@ -248,28 +326,56 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
 
             if len(self.files[0]) > 1:
                 for i, det in enumerate(det_names):
+                    check_cancelled()
                     dirs = os.path.dirname(self.files[i][0])
                     ims = ImageFileManager().open_directory(
                         dirs, self.files[i], options
                     )
-                    HexrdConfig().imageseries_dict[det] = ims
+                    ims_dict[det] = ims
             else:
-                ImageFileManager().load_images(det_names, self.files, options)
-        HexrdConfig().reset_unagg_imgs(new_imgs=True)
+                file_manager = ImageFileManager()
+                ims_dict = file_manager.open_images(det_names, self.files, options)
+                if file_manager.remember:
+                    hdf5_path = file_manager.path
 
-        # Now that self.state is set, setup the progress variables
-        self.setup_progress_variables()
+        check_cancelled()
+        self.setup_progress_variables(len(ims_dict))
 
-        # Process the imageseries
-        self.apply_operations(HexrdConfig().imageseries_dict)
+        detector_shapes = self.apply_operations(ims_dict)
+        unaggregated = None
         if self.data:
-            self.add_omega_metadata(HexrdConfig().imageseries_dict)
-            if 'agg' in self.state and self.state['agg']:
-                self.display_aggregation(HexrdConfig().imageseries_dict)
-            else:
-                HexrdConfig().reset_unagg_imgs()
+            self.add_omega_metadata(ims_dict)
+            if self.state.get('agg'):
+                unaggregated = ims_dict.copy()
+                self.display_aggregation(ims_dict)
 
+        check_cancelled()
         self.update_progress(100)
+        return _ProcessedImages(ims_dict, detector_shapes, unaggregated, hdf5_path)
+
+    def _commit_processed_images(self, result: _ProcessedImages) -> None:
+        # Cancel can arrive while the worker's result is queued.
+        if self._worker is None or self._worker.cancelled:
+            return
+        assert self.progress_dialog is not None
+        self.progress_dialog.cancel_visible = False
+
+        config = HexrdConfig()
+        config.imageseries_dict.clear()
+        config.imageseries_dict.update(result.images)
+        config.unaggregated_images = result.unaggregated
+        if self._reset_frame_index or result.unaggregated is not None:
+            config.current_imageseries_idx = 0
+        if result.hdf5_path is not None:
+            config.hdf5_path = result.hdf5_path
+        for key, (rows, columns) in result.detector_shapes.items():
+            pixels = config.config['instrument']['detectors'][key]['pixels']
+            pixels['rows'] = rows
+            pixels['columns'] = columns
+
+        self._processing_succeeded = True
+        self.images_transformed.emit()
+        self.finish_processing_ims()
 
     def finish_processing_ims(self) -> None:
         # Display processed images on completion
@@ -282,6 +388,10 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
             HexrdConfig().deep_rerender_needed.emit()
 
     def on_process_ims_error(self, error: tuple) -> None:
+        if self._worker is not None and self._worker.cancelled:
+            return
+        if self.progress_dialog is not None:
+            self.progress_dialog.cancel_visible = False
         exctype, value, tb = error
         msg = f'Failed to process imageseries.\n\n{value}'
         QMessageBox.critical(None, 'Error', msg)
@@ -325,6 +435,7 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         """
         ops = {}
         for i, key in enumerate(ims_dict.keys()):
+            check_cancelled()
             if self.data:
                 idx = self.data['idx'] if 'idx' in self.data else i
                 if self.state['dark'][idx] != UI_DARK_INDEX_NONE:
@@ -343,7 +454,7 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
 
         return ops
 
-    def apply_operations(self, ims_dict: dict) -> None:
+    def apply_operations(self, ims_dict: dict) -> dict[str, tuple[int, int]]:
         # First perform dark aggregation if we need to
         dark_aggr_ops = {}
         if 'dark' in self.state:
@@ -353,10 +464,12 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         dark_images = {}
         if dark_aggr_ops:
             self.update_progress_text('Aggregating dark images...')
-            dark_images = self.aggregate_dark_multithread(dark_aggr_ops)
+            dark_images = self.aggregate_dark_multithread(dark_aggr_ops, len(ims_dict))
 
         # Apply the operations to the imageseries
+        detector_shapes = {}
         for idx, key in enumerate(ims_dict.keys()):
+            check_cancelled()
             ops: list[Any] = []
 
             # Apply dark subtraction
@@ -379,20 +492,13 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
                 ims_dict[key], ops, frame_list=frames
             )
 
-            # Set these directly so no signals get emitted
-            det_conf = HexrdConfig().config['instrument']['detectors'][key]
-            det_conf['pixels']['columns'] = ims_dict[key].shape[1]
-            det_conf['pixels']['rows'] = ims_dict[key].shape[0]
+            detector_shapes[key] = ims_dict[key].shape
 
-        self.images_transformed.emit()
+        return detector_shapes
 
     def display_aggregation(self, ims_dict: dict) -> None:
+        check_cancelled()
         self.update_progress_text('Aggregating images...')
-        # Remember unaggregated images
-        HexrdConfig().set_unagg_images()
-
-        # Make sure this is reset to 0
-        HexrdConfig().current_imageseries_idx = 0
 
         if self.state['agg'] == UI_AGG_INDEX_MAXIMUM:
             agg_func = imageseries.stats.max_iter
@@ -408,6 +514,7 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         for key, aggr_img in zip(
             ims_dict.keys(), self.aggregate_images_multithread(f, ims_dict)
         ):
+            check_cancelled()
             ims_dict[key] = ImageFileManager().open_file(aggr_img)
 
     def add_omega_metadata(self, ims_dict: dict, data: Any = None) -> None:
@@ -415,6 +522,7 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         data = self.data if data is None else data
         files = self.data['yml_files'] if 'yml_files' in self.data else self.files
         for key, ims in ims_dict.items():
+            check_cancelled()
             # Only override existing omega metadata if the user has explicitly
             # requested it
             if not len(ims.metadata.get('omega', [])) or data.get(
@@ -477,11 +585,8 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
     def get_dark_op(self, oplist: list, dark: Any) -> None:
         oplist.append(('dark', dark))
 
-    def setup_progress_variables(self) -> None:
+    def setup_progress_variables(self, num_ims: int) -> None:
         self.current_progress_step = 0
-
-        ims_dict = HexrdConfig().imageseries_dict
-        num_ims = len(ims_dict)
 
         progress_macro_steps = 0
         for idx in range(num_ims):
@@ -495,9 +600,6 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
             progress_macro_steps += num_ims
 
         self.progress_macro_steps = progress_macro_steps
-
-    def increment_progress_step(self) -> None:
-        self.current_progress_step += 1
 
     def update_progress_text(self, text: str) -> None:
         self.progress_text.emit(text)
@@ -529,7 +631,9 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         num_ims = len(progress_dict)
         nchunk = self.calculate_nchunk(num_ims, frames)
 
-        for i, img in enumerate(agg_func(ims, nchunk)):
+        frames_to_read = _CancellableFrames(ims, self._check_aggregation_cancelled)
+        for i, img in enumerate(agg_func(frames_to_read, nchunk)):
+            self._check_aggregation_cancelled()
             progress_dict[key] = (i + 1) / nchunk
 
         return [img]
@@ -539,14 +643,15 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         Wait for futures to be resolved and update progress using the progress
         dict.
         """
-        n_macro_steps = self.progress_macro_steps
-        assert self.progress_dialog is not None
-        orig_progress = self.progress_dialog.value()
-        while not all([f.done() for f in futures]):
-            total = sum([v for v in progress_dict.values()])
-            progress = total * 100 / n_macro_steps
-            self.update_progress(orig_progress + progress)
+        while not all(f.done() for f in futures):
+            if self._worker is not None and self._worker.cancelled:
+                for future in futures:
+                    future.cancel()
+                raise AsyncWorkerCancelled
+            total = self.current_progress_step + sum(progress_dict.values())
+            self.update_progress(int(100 * total / self.progress_macro_steps))
             time.sleep(0.1)
+        self.current_progress_step += len(futures)
 
     def aggregate_images_multithread(
         self,
@@ -578,6 +683,7 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         ims: Any,
         frames: int,
         progress_dict: dict,
+        num_ims: int,
     ) -> tuple:
         """
         Generate aggregated dark image.
@@ -587,15 +693,18 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         :param ims: The imageseries
         :param frames: The number of frames to use
         :param progress_dict: Dict for progress reporting
+        :param num_ims: Total number of detector image series
         """
-        nchunk = self.calculate_nchunk(len(HexrdConfig().imageseries_dict), frames)
+        nchunk = self.calculate_nchunk(num_ims, frames)
 
-        for i, darkimg in enumerate(func(ims, nchunk, nframes=frames)):
+        frames_to_read = _CancellableFrames(ims, self._check_aggregation_cancelled)
+        for i, darkimg in enumerate(func(frames_to_read, nchunk, nframes=frames)):
+            self._check_aggregation_cancelled()
             progress_dict[key] = (i + 1) / nchunk
 
         return (key, darkimg)
 
-    def aggregate_dark_multithread(self, aggr_op_dict: dict) -> dict:
+    def aggregate_dark_multithread(self, aggr_op_dict: dict, num_ims: int) -> dict:
         """
         Use ThreadPoolExecutor to dark aggregation. Returns a dict mapping the
         detector name to dark image.
@@ -615,7 +724,15 @@ class ImageLoadManager(QObject, metaclass=QSingleton):
         with ThreadPoolExecutor(max_workers=max_workers) as tp:
             for key, (op, frames, ims) in aggr_op_dict.items():
                 futures.append(
-                    tp.submit(self.aggregate_dark, key, op, ims, frames, progress_dict)
+                    tp.submit(
+                        self.aggregate_dark,
+                        key,
+                        op,
+                        ims,
+                        frames,
+                        progress_dict,
+                        num_ims,
+                    )
                 )
 
             self.wait_with_progress(futures, progress_dict)
