@@ -304,6 +304,41 @@ def test_viewer_preserves_new_filter_settings_and_user_edits(
         assert parsed.filter_fwhm is None
 
 
+def test_viewer_shades_eta_mask(main_window: MainWindow, map_data: MapData) -> None:
+    # Use a map over the full eta circle so both masked bands are visible
+    maps = map_data[1]
+    eta_step = np.radians(10)
+    maps = EtaOmegaMaps(
+        np.ones((2, 4, 36)),
+        -np.pi + np.arange(37) * eta_step,
+        maps.omega_edges,
+        maps.omegas,
+        maps.omega_period,
+        maps.two_theta_ranges,
+        maps.ring_ids,
+        eta_step,
+    )
+    pd = map_data[0].planeData
+    dialog = OmeMapsViewerDialog(EtaOmeMaps.from_maps(maps, pd), main_window.ui)
+
+    def span_ranges() -> list[tuple[float, float]]:
+        return [
+            tuple(np.round(s.get_x() + np.array([0, s.get_width()]), 6))
+            for s in dialog._eta_mask_spans
+        ]
+
+    dialog.ui.eta_mask.setValue(12)
+    assert span_ranges() == [(-102, -78), (78, 102)]
+    # The data underneath is still shown
+    assert not np.isnan(dialog.im.get_array()).any()
+
+    # Spans are clipped to the map, and removed for no mask
+    dialog.ui.eta_mask.setValue(100)
+    assert span_ranges() == [(-175, 10), (-10, 175)]
+    dialog.ui.eta_mask.setValue(0)
+    assert span_ranges() == []
+
+
 def test_direct_search_uses_material_point_group(
     main_window: MainWindow,
     experiment_inputs: ExperimentInputs,
