@@ -593,9 +593,9 @@ class SimpleImageSeriesDialog(QObject):
         return within_range
 
     # Process files
-    def read_data(self) -> None:
+    def read_data(self) -> bool:
         if not self.confirm_omega_range():
-            return
+            return False
         data = {
             'omega_min': self.omega_min,
             'omega_max': self.omega_max,
@@ -612,11 +612,20 @@ class SimpleImageSeriesDialog(QObject):
             data['yml_files'] = self.yml_files
         if self.frame_data is not None:
             data.update(self.frame_data)
-        HexrdConfig().recent_images = self.files
         HexrdConfig().load_panel_state.update(copy.copy(self.state))
-        ImageLoadManager().read_data(self.files, data, self.parent())  # type: ignore[arg-type]
+        loaded = ImageLoadManager().read_data(
+            self.files,
+            data,
+            self.parent(),  # type: ignore[arg-type]
+            cancellable=True,
+        )
+        if not loaded:
+            return False
+
+        HexrdConfig().recent_images = self.files
         self.update_allowed = True
         self.ui.read.setDisabled(True)
+        return True
 
     def image_stack_loaded(self, data: dict[str, Any]) -> None:
         self.files = data['files']
@@ -650,8 +659,8 @@ class SimpleImageSeriesDialog(QObject):
         self.ui.show()
 
     def accept_dialog(self) -> None:
-        if self.ui.read.isEnabled():
-            self.read_data()
+        if self.ui.read.isEnabled() and not self.read_data():
+            return
         self.close_widget()
 
     def reverse_frames(self, state: bool) -> None:

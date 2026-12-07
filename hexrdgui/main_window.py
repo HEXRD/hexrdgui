@@ -658,12 +658,13 @@ class MainWindow(QObject):
 
             if dialog.exec():
                 results = dialog.results()
-                self.files = []
-                for det in HexrdConfig().detector_names:
-                    self.files.append(results[det])
-                image_files = [v for f in results.values() for v in f]
-                HexrdConfig().recent_images = image_files
-                ImageLoadManager().read_data(files, ui_parent=self.ui)
+                matched_files = [results[det] for det in HexrdConfig().detector_names]
+                loaded = ImageLoadManager().read_data(
+                    matched_files, ui_parent=self.ui, cancellable=True
+                )
+                if loaded:
+                    self.files = matched_files
+                    HexrdConfig().recent_images = matched_files
 
     def images_loaded(self, enabled: bool = True) -> None:
         self.ui.action_transform_detectors.setEnabled(enabled)

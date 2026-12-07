@@ -9,6 +9,7 @@ import h5py
 from hexrd import imageseries
 
 from hexrdgui import constants
+from hexrdgui.async_worker import check_cancelled
 from hexrdgui.hexrd_config import HexrdConfig
 from hexrdgui.load_hdf5_dialog import LoadHDF5Dialog
 from hexrdgui.singletons import Singleton
@@ -120,13 +121,22 @@ class ImageFileManager(metaclass=Singleton):
         if load_panel_modified:
             HexrdConfig().load_panel_state_modified.emit()
 
-    def load_images(self, detectors: Any, file_names: Any, options: Any = None) -> None:
-        HexrdConfig().imageseries_dict.clear()
+    def open_images(
+        self, detectors: Any, file_names: Any, options: Any = None
+    ) -> dict[str, Any]:
+        images = {}
         for name, f in zip(detectors, file_names):
+            check_cancelled()
             if isinstance(f, list):
                 f = f[0]
-            ims = self.open_file(f, options)
-            HexrdConfig().imageseries_dict[name] = ims
+            images[name] = self.open_file(f, options)
+        return images
+
+    def load_images(self, detectors: Any, file_names: Any, options: Any = None) -> None:
+        images = self.open_images(detectors, file_names, options)
+        ims_dict = HexrdConfig().imageseries_dict
+        ims_dict.clear()
+        ims_dict.update(images)
 
         # Save the path if it should be remembered
         if self.remember:
