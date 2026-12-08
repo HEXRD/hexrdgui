@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from PySide6.QtCore import QObject, QThreadPool, Qt, Signal
+from PySide6.QtCore import QMetaObject, QObject, QThreadPool, Qt, Signal, Slot
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from hexrd import instrument
@@ -49,8 +49,10 @@ class Runner(QObject):
         super().__init__(parent)
         self._parent = parent
         self.cancel_tracker: CancelTracker | None = None
+        self._dialogs: dict[str, Any] = {}
 
-        self.progress_dialog = ProgressDialog(self._parent)
+        self.progress_dialog: ProgressDialog
+        self._set_dialog('progress_dialog', ProgressDialog(self._parent))
         self.clear_cancel_tracker()
 
         self.setup_connections()
@@ -58,6 +60,40 @@ class Runner(QObject):
     def setup_connections(self) -> None:
         self.progress_text.connect(self.progress_dialog.setLabelText)
         self.accept_progress_signal.connect(self.progress_dialog.accept)
+        self.progress_dialog.cancel_clicked.connect(self.on_cancel_clicked)
+
+    def _set_dialog(self, name: str, dialog: Any) -> None:
+        previous = self._dialogs.pop(name, None)
+        if previous is not None:
+            self._dispose_dialog(previous)
+
+        # Controllers belong to the workflow. Their widgets keep the main
+        # window as their visual parent, but must be deleted with the controller.
+        dialog.setParent(self)
+        dialog.destroyed.connect(dialog.ui.deleteLater)
+        self._dialogs[name] = dialog
+        setattr(self, name, dialog)
+
+    @staticmethod
+    def _dispose_dialog(dialog: Any) -> None:
+        # Hiding avoids firing rejected signals, which can restart a workflow.
+        dialog.ui.hide()
+        if isinstance(dialog, ProgressDialog):
+            dialog.messages_widget.release_output()
+        dialog.ui.deleteLater()
+        dialog.deleteLater()
+
+    def _clear_dialogs(self) -> None:
+        for name in list(self._dialogs):
+            if name != 'progress_dialog':
+                self._dispose_dialog(self._dialogs.pop(name))
+                setattr(self, name, None)
+
+    def dispose(self) -> None:
+        """Release an idle workflow before replacing it with a new one."""
+        self._clear_dialogs()
+        self._dispose_dialog(self._dialogs.pop('progress_dialog'))
+        self.deleteLater()
 
     @property
     def thread_pool(self) -> QThreadPool:
@@ -101,16 +137,28 @@ class IndexingRunner(Runner):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._fit_grains_runner: FitGrainsRunner | None = None
         self.clear()
 
     def clear(self) -> None:
+        self._clear_dialogs()
+        if self._fit_grains_runner is not None:
+            self._fit_grains_runner.dispose()
+            self._fit_grains_runner = None
         self.ome_maps_select_dialog: OmeMapsSelectDialog | None = None
         self.ome_maps_viewer_dialog: OmeMapsViewerDialog | None = None
         self.indexing_results_dialog: IndexingResultsDialog | None = None
         self.ome_maps: EtaOmeMaps | None = None
         self.orientation_maps: EtaOmegaMaps | None = None
         self.grains_table: np.ndarray | None = None
+        self.qfib = np.empty((4, 0))
+        self.qbar = np.empty((4, 0))
+        self.completeness = np.empty(0)
         self.is_rerunning_clustering = False
+
+    def dispose(self) -> None:
+        self.clear()
+        super().dispose()
 
     def run(self) -> None:
         # We will go through these steps:
@@ -124,7 +172,7 @@ class IndexingRunner(Runner):
         dialog.accepted.connect(self.ome_maps_selected)
         dialog.rejected.connect(self.clear)
         dialog.show()
-        self.ome_maps_select_dialog = dialog
+        self._set_dialog('ome_maps_select_dialog', dialog)
 
     def ome_maps_selected(self) -> None:
         dialog = self.ome_maps_select_dialog
@@ -176,7 +224,7 @@ class IndexingRunner(Runner):
             self.progress_dialog.setRange(0, 0)  # no numerical updates
 
             worker = AsyncWorker(self.run_eta_ome_maps, config)
-            worker.signals.result.connect(self.ome_maps_loaded)
+            worker.signals.result.connect(self._on_eta_ome_maps_generated)
             worker.signals.error.connect(self.on_async_error)
             worker.signals.finished.connect(self.accept_progress)
             self.thread_pool.start(worker)
@@ -204,8 +252,16 @@ class IndexingRunner(Runner):
             maps, config.get_active_material()._material.planeData
         )
 
+    @Slot()
     def ome_maps_loaded(self) -> None:
         self.view_ome_maps()
+
+    def _on_eta_ome_maps_generated(self) -> None:
+        # Close progress before constructing the viewer on the GUI thread.
+        self.accept_progress()
+        QMetaObject.invokeMethod(
+            self, 'ome_maps_loaded', Qt.ConnectionType.QueuedConnection
+        )
 
     def view_ome_maps(self) -> None:
         # Now, show the Ome Map viewer
@@ -216,9 +272,8 @@ class IndexingRunner(Runner):
         # might want to rerun the clustering.
 
         # Show later so the dialog will move to the front on Mac
+        self._set_dialog('ome_maps_viewer_dialog', dialog)
         dialog.show_later()
-
-        self.ome_maps_viewer_dialog = dialog
 
     def ome_maps_viewed(self) -> None:
         find_orientations = HexrdConfig().indexing_config['find_orientations']
@@ -443,8 +498,8 @@ class IndexingRunner(Runner):
         dialog.rejected.connect(on_rejected)
 
         # Show later so the dialog will move to the front on Mac
+        self._set_dialog('indexing_results_dialog', dialog)
         dialog.show_later()
-        self.indexing_results_dialog = dialog
 
     def start_fit_grains_runner(self) -> None:
         if self.grains_table is None:
@@ -452,12 +507,15 @@ class IndexingRunner(Runner):
             QMessageBox.critical(self._parent, msg, msg)
             return
 
+        if self._fit_grains_runner is not None:
+            self._fit_grains_runner.dispose()
         runner = self._fit_grains_runner = FitGrainsRunner(
             grains_table=self.grains_table,
             indexing_runner=self,
             started_from_indexing=True,
             parent=self._parent,
         )
+        runner.setParent(self)
         runner.run()
 
 
@@ -485,10 +543,19 @@ class FitGrainsRunner(Runner):
         self.clear()
 
     def clear(self) -> None:
+        self._clear_dialogs()
         self.fit_grains_select_dialog: FitGrainsSelectDialog | None = None
         self.fit_grains_options_dialog: FitGrainsOptionsDialog | None = None
+        self.fit_grains_results_dialog: FitGrainsResultsDialog | None = None
         self.fit_grains_results: list[Any] | None = None
         self.result_grains_table: np.ndarray | None = None
+        self.spots_data: dict | None = None
+
+    def dispose(self) -> None:
+        self.clear()
+        self.grains_table = None
+        self.indexing_runner = None
+        super().dispose()
 
     def run(self) -> None:
         # We will go through these steps:
@@ -508,7 +575,7 @@ class FitGrainsRunner(Runner):
         dialog.accepted.connect(self.grains_table_selected)
         dialog.rejected.connect(self.clear)
         dialog.show()
-        self.fit_grains_select_dialog = dialog
+        self._set_dialog('fit_grains_select_dialog', dialog)
 
     def grains_table_selected(self) -> None:
         assert self.fit_grains_select_dialog is not None
@@ -536,7 +603,7 @@ class FitGrainsRunner(Runner):
             self.grains_table = dialog.grains_table
 
         dialog.grains_table_modified.connect(on_grains_table_modified)
-        self.fit_grains_options_dialog = dialog
+        self._set_dialog('fit_grains_options_dialog', dialog)
         dialog.show()
 
     def fit_grains_options_accepted(self) -> None:
@@ -548,14 +615,12 @@ class FitGrainsRunner(Runner):
         self.reset_cancel_tracker()
 
         worker = AsyncWorker(self.run_fit_grains)
-        self.thread_pool.start(worker)
-
         worker.signals.result.connect(self.fit_grains_finished)
         worker.signals.error.connect(self.on_async_error)
         worker.signals.finished.connect(self.accept_progress)
 
         self.progress_dialog.cancel_visible = True
-        self.progress_dialog.cancel_clicked.connect(self.on_cancel_clicked)
+        self.thread_pool.start(worker)
         self.progress_dialog.exec()
 
     def run_fit_grains(self) -> None:
@@ -630,7 +695,7 @@ class FitGrainsRunner(Runner):
             initial_grains_table=self.grains_table,
             parent=self._parent,
         )
-        self.fit_grains_results_dialog = dialog
+        self._set_dialog('fit_grains_results_dialog', dialog)
         dialog.show_later()
 
 

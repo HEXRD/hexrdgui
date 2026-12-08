@@ -6,7 +6,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import numpy as np
 
-from PySide6.QtCore import Signal, QObject, Qt, QTimer
+from PySide6.QtCore import QMetaObject, Signal, QObject, Qt, Slot
 from PySide6.QtWidgets import QFileDialog, QSizePolicy, QWidget
 
 from hexrd.cli.fit_grains import GrainData
@@ -93,6 +93,7 @@ class IndexingResultsDialog(QObject):
         self.update_plot()
         self.ui.exec()
 
+    @Slot()
     def show(self) -> None:
         self.update_plot()
         self.ui.show()
@@ -100,7 +101,7 @@ class IndexingResultsDialog(QObject):
     def show_later(self) -> None:
         # In case this was called in a separate thread, post the show() to the
         # event loop. Otherwise, on Mac, the dialog will not move to the front.
-        QTimer.singleShot(0, lambda: self.show())
+        QMetaObject.invokeMethod(self, 'show', Qt.ConnectionType.QueuedConnection)
 
     def on_export_grains_clicked(self) -> None:
         selected_file, selected_filter = QFileDialog.getSaveFileName(

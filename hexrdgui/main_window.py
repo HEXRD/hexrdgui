@@ -114,6 +114,8 @@ class MainWindow(QObject):
         super().__init__(parent)
 
         self._powder_runner: PowderRunner | None = None
+        self._indexing_runner: IndexingRunner | None = None
+        self._grain_fitting_runner: FitGrainsRunner | None = None
         self._indexing_config_view: IndexingTreeViewDialog | None = None
         self._fit_grains_config_view: FitGrainsTreeViewDialog | None = None
         self._coverage_plot_dialog: CoveragePlotDialog | None = None
@@ -911,6 +913,8 @@ class MainWindow(QObject):
 
     def on_action_run_indexing_triggered(self) -> None:
         self.ui.action_rerun_clustering.setEnabled(False)
+        if self._indexing_runner is not None:
+            self._indexing_runner.dispose()
         self._indexing_runner = IndexingRunner(self.ui)
         self._indexing_runner.clustering_ran.connect(
             self.ui.action_rerun_clustering.setEnabled
@@ -921,6 +925,8 @@ class MainWindow(QObject):
         RerunClusteringDialog(self._indexing_runner, self.ui).exec()
 
     def on_action_run_fit_grains_triggered(self) -> None:
+        if self._grain_fitting_runner is not None:
+            self._grain_fitting_runner.dispose()
         kwargs = {
             'grains_table': None,
             'indexing_runner': getattr(self, '_indexing_runner', None),
