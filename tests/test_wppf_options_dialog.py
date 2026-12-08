@@ -504,7 +504,12 @@ def test_lebail_experimental_incoherent_model(
     assert not w.model().item(w.findText('computed')).isEnabled()
 
     dialog.ui.incoherent_experimental_data_file.setText(str(data_file))
-    dialog.ui.incoherent_experimental_scale.setValue(2.5)
+
+    # The scale factor is a refinable parameter in its own tree branch
+    tree_dict = dialog.tree_view_dict_of_params
+    scale_param = tree_dict['Incoherent']['CeO2']['Scale']['_param']
+    assert scale_param is dialog.params['CeO2_incoherent_scale']
+    scale_param.value = 2.5
 
     obj = dialog.wppf_object
     expected = 2.5 * np.interp(obj.tth_list, inc_data[:, 0], inc_data[:, 1])
@@ -540,7 +545,7 @@ def test_lebail_experimental_incoherent_model(
     assert second.method == 'LeBail'
     assert second.ui.include_incoherent_model.isChecked()
     assert second.ui.incoherent_model_type.currentText() == 'experimental'
-    assert second.ui.incoherent_experimental_scale.value() == pytest.approx(2.5)
+    assert second.params['CeO2_incoherent_scale'].value == pytest.approx(2.5)
     assert second.ui.plot_incoherent.isEnabled()
     signal = second.wppf_object.calculate_scaled_incoherent_signal(
         'CeO2', 'synchrotron'

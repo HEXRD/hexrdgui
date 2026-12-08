@@ -1173,7 +1173,7 @@
               <item>
                <widget class="QLabel" name="incoherent_experimental_data_file_label">
                 <property name="toolTip">
-                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Two column text file of 2θ (degrees) and incoherent intensity, or an HDF5 file with an n x 2 dataset of the same (the dataset is selected after the file). The intensity is interpolated onto the 2θ values of the lineout, multiplied by the scale factor, and added to the lineout. It is zero outside the 2θ range of the data.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Two column text file of 2θ (degrees) and incoherent intensity, or an HDF5 file with an n x 2 dataset of the same (the dataset is selected after the file). The intensity is interpolated onto the 2θ values of the lineout, multiplied by the scale factor (the refinable Incoherent parameter), and added to the lineout. It is zero outside the 2θ range of the data.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                 </property>
                 <property name="text">
                  <string>Experiment data file (2θ, intensity):</string>
@@ -1187,39 +1187,6 @@
                <widget class="QPushButton" name="incoherent_select_experimental_data_file">
                 <property name="text">
                  <string>Select</string>
-                </property>
-               </widget>
-              </item>
-             </layout>
-            </item>
-            <item row="1" column="0">
-             <layout class="QHBoxLayout" name="incoherent_experimental_scale_layout">
-              <item>
-               <widget class="QLabel" name="incoherent_experimental_scale_label">
-                <property name="toolTip">
-                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Scale the experimental incoherent scattering data by this factor before applying it to the lineout.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-                </property>
-                <property name="text">
-                 <string>Scale Factor:</string>
-                </property>
-               </widget>
-              </item>
-              <item>
-               <widget class="ScientificDoubleSpinBox" name="incoherent_experimental_scale">
-                <property name="toolTip">
-                 <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Scale the experimental incoherent scattering data by this factor before applying it to the lineout.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-                </property>
-                <property name="decimals">
-                 <number>8</number>
-                </property>
-                <property name="minimum">
-                 <double>-10000000.000000000000000</double>
-                </property>
-                <property name="maximum">
-                 <double>100000000.000000000000000</double>
-                </property>
-                <property name="value">
-                 <double>1.000000000000000</double>
                 </property>
                </widget>
               </item>
@@ -1308,7 +1275,6 @@
   <tabstop>incoherent_model_type</tabstop>
   <tabstop>incoherent_experimental_data_file</tabstop>
   <tabstop>incoherent_select_experimental_data_file</tabstop>
-  <tabstop>incoherent_experimental_scale</tabstop>
   <tabstop>export_params</tabstop>
   <tabstop>import_params</tabstop>
   <tabstop>reset_params_to_defaults</tabstop>

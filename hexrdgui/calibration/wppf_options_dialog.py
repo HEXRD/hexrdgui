@@ -240,9 +240,6 @@ class WppfOptionsDialog(QObject):
         self.ui.incoherent_experimental_data_file.textChanged.connect(
             self.save_incoherent_experimental_settings
         )
-        self.ui.incoherent_experimental_scale.valueChanged.connect(
-            self.save_incoherent_experimental_settings
-        )
 
         self.ui.export_params.clicked.connect(self.export_params)
         self.ui.import_params.clicked.connect(self.import_params)
@@ -256,12 +253,12 @@ class WppfOptionsDialog(QObject):
         self.ui.finished.connect(self.finish)
 
     def on_method_changed(self) -> None:
-        self.update_params()
-        self.update_enable_states()
         if self.method != 'Rietveld':
             # LeBail only allows the experimental incoherent model
             for settings in self.incoherent_settings.values():
                 settings['model_type'] = 'experimental'
+        self.update_params()
+        self.update_enable_states()
         self.update_incoherent_gui()
 
     def update_enable_states(self) -> None:
@@ -632,7 +629,24 @@ class WppfOptionsDialog(QObject):
                 **self.amorphous_kwargs,  # type: ignore[arg-type]
             )
 
-        return generate_params(**kwargs)
+        params = generate_params(**kwargs)
+
+        # Refinable scale factors of the experimental incoherent models
+        for mat_name in self.selected_materials:
+            settings = self.incoherent_settings.get(mat_name, {})
+            if (
+                self.incoherent_model_is_used(settings)
+                and settings.get('model_type', 'computed') == 'experimental'
+            ):
+                params.add(
+                    incoherent_scale_param_name(mat_name),
+                    value=1.0,
+                    min=0,
+                    max=np.inf,
+                    vary=False,
+                )
+
+        return params
 
     def reset_params(self) -> None:
         self.params = self.generate_params()
@@ -1762,6 +1776,14 @@ class WppfOptionsDialog(QObject):
                     # Align the superscript and subscript vertically
                     k = aligned_sub_sup_html('C', f'{ell}', f'{i},{j}')
                     mat_config[k] = create_param_item(params[name])
+
+        # Add incoherent scattering parameters
+        for mat_name in self.selected_materials:
+            name = incoherent_scale_param_name(mat_name)
+            if name in params:
+                incoherent_dict = tree_dict.setdefault('Incoherent', {})
+                mat_config = incoherent_dict.setdefault(mat_name, {})
+                mat_config['Scale'] = create_param_item(params[name])
 
         # Now all keys should have been used. Verify this is true.
         if sorted(used_params) != sorted(list(params.keys())):
@@ -3305,7 +3327,6 @@ class WppfOptionsDialog(QObject):
         settings.setdefault('model_type', 'computed')
         settings.setdefault('experimental', {'data_file': ''})
         settings['experimental'].setdefault('dataset', '')
-        settings['experimental'].setdefault('scale', 1.0)
 
     def on_include_incoherent_model_toggled(self) -> None:
         self.incoherent_setup_default_material_if_missing()
@@ -3314,12 +3335,14 @@ class WppfOptionsDialog(QObject):
         if self.method != 'Rietveld':
             # LeBail only allows the experimental incoherent model
             settings['model_type'] = 'experimental'
+        self.update_params()
         self.update_incoherent_gui()
 
     def on_incoherent_model_type_changed(self) -> None:
         self.incoherent_setup_default_material_if_missing()
         settings = self.incoherent_settings[self.selected_incoherent_material]
         settings['model_type'] = self.ui.incoherent_model_type.currentText()
+        self.update_params()
         self.update_incoherent_gui()
 
     def on_incoherent_select_experimental_data_file_clicked(self) -> None:
@@ -3380,8 +3403,6 @@ class WppfOptionsDialog(QObject):
         settings = self.incoherent_settings[self.selected_incoherent_material]
         data_file = self.ui.incoherent_experimental_data_file.text()
         settings['experimental']['data_file'] = data_file
-        scale = self.ui.incoherent_experimental_scale.value()
-        settings['experimental']['scale'] = scale
 
     def update_incoherent_enabled(self) -> None:
         # LeBail only supports the experimental incoherent model, so the
@@ -3409,11 +3430,6 @@ class WppfOptionsDialog(QObject):
         with block_signals(self.ui.incoherent_experimental_data_file):
             self.ui.incoherent_experimental_data_file.setText(
                 settings['experimental']['data_file']
-            )
-
-        with block_signals(self.ui.incoherent_experimental_scale):
-            self.ui.incoherent_experimental_scale.setValue(
-                settings['experimental']['scale']
             )
 
         self.ui.incoherent_model_type_label.setEnabled(is_enabled)
@@ -3471,7 +3487,10 @@ class WppfOptionsDialog(QObject):
 
                 model_type[mat_name] = 'experimental'
                 model_data[mat_name] = load_incoherent_data(settings['experimental'])
-                scale[mat_name] = settings['experimental'].get('scale', 1.0)
+                # The scale factor is a refinable parameter
+                name = incoherent_scale_param_name(mat_name)
+                if name in self.params:
+                    scale[mat_name] = self.params[name].value
 
         # Build the model from the WPPF phases, so refined lattice
         # parameters and occupancies are used. Then keep only the
@@ -3492,6 +3511,11 @@ class WppfOptionsDialog(QObject):
 
 
 HDF5_EXTENSIONS = ('.h5', '.hdf5')
+
+
+def incoherent_scale_param_name(mat_name: str) -> str:
+    # lmfit does not allow '-' in parameter names
+    return f'{mat_name.replace("-", "_")}_incoherent_scale'
 
 
 def load_incoherent_data(settings: dict) -> np.ndarray:
