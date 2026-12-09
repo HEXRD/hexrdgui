@@ -117,7 +117,7 @@
           <item row="0" column="0">
            <widget class="QLabel" name="eiger_stream_v2_setting_label">
             <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Whether to use energy threshold 1, energy threshold 2, or the following expression:&lt;/p&gt;&lt;p&gt;&lt;br/&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;threshold_1 - multiplier * threshold_2&lt;br/&gt;&lt;/span&gt;&lt;/p&gt;&lt;p&gt;The multiplier is only used if &amp;quot;Difference&amp;quot; is selected.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Whether to use energy threshold 1, energy threshold 2, or the following expression:&lt;/p&gt;&lt;p&gt;&lt;br/&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;threshold_1 - multiplier * threshold_2&lt;br/&gt;&lt;/span&gt;&lt;/p&gt;&lt;p&gt;The multiplier is only used if &amp;quot;Difference&amp;quot; is selected.&lt;/p&gt;&lt;p&gt;In the difference, pixels that are saturated in either threshold are set to the saturated value, so they are still treated as saturated.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
             </property>
             <property name="text">
              <string>Threshold Setting:</string>
@@ -127,7 +127,7 @@
           <item row="0" column="1">
            <widget class="QComboBox" name="eiger_stream_v2_setting">
             <property name="toolTip">
-             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Whether to use energy threshold 1, energy threshold 2, or the following expression:&lt;/p&gt;&lt;p&gt;&lt;br/&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;threshold_1 - multiplier * threshold_2&lt;br/&gt;&lt;/span&gt;&lt;/p&gt;&lt;p&gt;The multiplier is only used if &amp;quot;Difference&amp;quot; is selected.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+             <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Whether to use energy threshold 1, energy threshold 2, or the following expression:&lt;/p&gt;&lt;p&gt;&lt;br/&gt;&lt;/p&gt;&lt;p&gt;&lt;span style=&quot; font-weight:600;&quot;&gt;threshold_1 - multiplier * threshold_2&lt;br/&gt;&lt;/span&gt;&lt;/p&gt;&lt;p&gt;The multiplier is only used if &amp;quot;Difference&amp;quot; is selected.&lt;/p&gt;&lt;p&gt;In the difference, pixels that are saturated in either threshold are set to the saturated value, so they are still treated as saturated.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
             </property>
            </widget>
           </item>
