@@ -714,7 +714,7 @@ class OmeMapsViewerDialog(QObject):
                 selected_file += '.npz'
 
             # Save the raw data out...
-            self.raw_data.save(selected_file)
+            self.raw_data.save_eta_ome_maps(selected_file)
 
     def select_working_dir(self) -> None:
         caption = 'Select directory to write scored orientations to'
