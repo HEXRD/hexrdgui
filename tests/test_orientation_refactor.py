@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import yaml
 from scipy import ndimage
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from hexrd.core import imageseries
 from hexrd.core.constants import fwhm_to_sigma
@@ -266,6 +266,7 @@ def test_viewer_preserves_new_filter_settings_and_user_edits(
     main_window: MainWindow,
     map_data: MapData,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     settings = HexrdConfig().indexing_config['find_orientations']
     monkeypatch.setitem(settings['seed_search'], 'hkl_seeds', [0])
@@ -279,6 +280,17 @@ def test_viewer_preserves_new_filter_settings_and_user_edits(
     expected = copy.deepcopy(map_data[0])
     filter_maps(expected, settings['orientation_maps'])
     np.testing.assert_allclose(dialog.data.dataStore, expected.dataStore)
+
+    # Export writes the unfiltered maps and appends the .npz suffix.
+    monkeypatch.setattr(HexrdConfig(), 'working_dir', str(tmp_path))
+    monkeypatch.setattr(
+        QFileDialog,
+        'getSaveFileName',
+        lambda *args: (str(tmp_path / 'exported'), ''),
+    )
+    dialog.on_export_button_pressed()
+    exported_maps = EtaOmeMaps(tmp_path / 'exported.npz')
+    np.testing.assert_array_equal(exported_maps.dataStore, map_data[1].ring_maps)
 
     # Disabling LoG or all filtering must also clear the saved width, so
     # the exported workflow and the preview continue to use the same filter.
