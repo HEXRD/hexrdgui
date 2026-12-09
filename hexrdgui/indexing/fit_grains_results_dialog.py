@@ -15,7 +15,7 @@ import matplotlib.ticker as ticker
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
-from PySide6.QtCore import QObject, QTimer, Qt, Signal
+from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox, QSizePolicy
 
 if TYPE_CHECKING:
@@ -624,13 +624,14 @@ class FitGrainsResultsDialog(QObject):
         view.material = self.material
         view.can_modify_grains = True
 
+    @Slot()
     def show(self) -> None:
         self.ui.show()
 
     def show_later(self) -> None:
         # Call this if you might not be running on the GUI thread, so
         # show() will be called on the GUI thread.
-        QTimer.singleShot(0, lambda: self.show())
+        QMetaObject.invokeMethod(self, 'show', Qt.ConnectionType.QueuedConnection)
 
     @property
     def tensor_type(self) -> str:
