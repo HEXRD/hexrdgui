@@ -1893,7 +1893,7 @@ class MainWindow(QObject):
             'dcs.yml': 'DCS',
             'dual_dexelas.yml': 'Dual Dexelas',
             'rigaku.hexrd': 'Rigaku',
-            'varex.yml': 'Varex',
+            'HiBEF_IC2.yml': 'IC2 - HiBEF',
         }
 
         # Create a dict of options for loading an instrument, mapping file
