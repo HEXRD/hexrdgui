@@ -35,6 +35,7 @@ from hexrdgui.target_body_style_editor import TargetBodyStyleEditor
 from hexrdgui.stay_out_zone_editor import StayOutZoneEditor
 from hexrdgui.pinhole_cutoff_editor import PinholeCutoffEditor
 from hexrdgui.fiddle_axes_editor import FiddleAxesEditor
+from hexrdgui.direct_beam_area_editor import DirectBeamAreaEditor
 from hexrdgui.utils.guess_instrument_type import guess_instrument_type
 from hexrdgui.cal_tree_view import CalTreeView
 from hexrdgui.calibration.auto.powder_runner import PowderRunner
@@ -150,6 +151,9 @@ class MainWindow(QObject):
         self._pinhole_cutoff_config: dict = PinholeCutoffEditor.default_config()
         self._fiddle_axes_editor: FiddleAxesEditor | None = None
         self._fiddle_axes_config: dict = FiddleAxesEditor.default_config()
+        self._direct_beam_area_editor: DirectBeamAreaEditor | None = None
+        self._direct_beam_area_config: dict = DirectBeamAreaEditor.default_config()
+        self._direct_beam_area_artists: list = []
 
         loader = UiLoader()
         self.ui = loader.load_file('main_window.ui', parent)
@@ -357,6 +361,14 @@ class MainWindow(QObject):
         self.ui.action_draw_fiddle_axes.toggled.connect(
             self.on_action_draw_fiddle_axes_toggled
         )
+        self.ui.action_draw_direct_beam_area.toggled.connect(
+            self.on_action_draw_direct_beam_area_toggled
+        )
+        self.ui.action_edit_direct_beam_area_style.triggered.connect(
+            self.show_direct_beam_area_editor
+        )
+        HexrdConfig().image_view_loaded.connect(self._redraw_direct_beam_area)
+        HexrdConfig().beam_vector_changed.connect(self._redraw_direct_beam_area)
         self.ui.calibration_tab_widget.currentChanged.connect(self.update_config_gui)
         self.image_mode_widget.tab_changed.connect(self.change_image_mode)
         self.threshold_mask_dialog.mask_applied.connect(self.update_all)
@@ -1305,6 +1317,9 @@ class MainWindow(QObject):
         fiddle_axes_enabled = is_cartesian
         self.ui.action_draw_fiddle_axes.setEnabled(fiddle_axes_enabled)
 
+        # Direct beam area - enable only in cartesian view
+        self.ui.menu_direct_beam_area.setEnabled(is_cartesian)
+
     def start_fast_powder_calibration(self) -> None:
         if not HexrdConfig().has_images:
             msg = 'No images available for calibration.'
@@ -1576,6 +1591,10 @@ class MainWindow(QObject):
         with block_signals(self.ui.action_draw_fiddle_axes):
             self.ui.action_draw_fiddle_axes.setChecked(False)
 
+        # Uncheck direct beam area option
+        with block_signals(self.ui.action_draw_direct_beam_area):
+            self.ui.action_draw_direct_beam_area.setChecked(False)
+
         # Clear any existing overlay artists
         if hasattr(self, '_body_overlay_artists'):
             for body_type in list(self._body_overlay_artists.keys()):
@@ -1589,6 +1608,8 @@ class MainWindow(QObject):
 
         if hasattr(self, '_fiddle_axes_artists'):
             self._remove_fiddle_axes_from_cartesian()
+
+        self._remove_direct_beam_area_from_cartesian()
 
     def on_action_view_body_overlay_aluminum_toggled(self, checked: bool) -> None:
         """Toggle the aluminum body overlay on the cartesian view."""
@@ -2105,6 +2126,124 @@ class MainWindow(QObject):
         canvas = self.active_canvas
         if canvas is not None:
             canvas.draw()
+
+    def on_action_draw_direct_beam_area_toggled(self, checked: bool) -> None:
+        """Toggle the direct beam area on the cartesian view."""
+        if self.image_mode != ViewType.cartesian:
+            msg = 'Direct beam area can only be displayed in cartesian view'
+            QMessageBox.warning(self.ui, 'HEXRD', msg)
+            with block_signals(self.ui.action_draw_direct_beam_area):
+                self.ui.action_draw_direct_beam_area.setChecked(False)
+            return
+
+        self._remove_direct_beam_area_from_cartesian()
+        if checked:
+            self._plot_direct_beam_area()
+
+    def show_direct_beam_area_editor(self) -> None:
+        """Show the editor for the direct beam area diameter and style."""
+        if self._direct_beam_area_editor is None:
+            self._direct_beam_area_editor = DirectBeamAreaEditor(self.ui)
+            self._direct_beam_area_editor.config = self._direct_beam_area_config
+            self._direct_beam_area_editor.set_config_changed_callback(
+                self._on_direct_beam_area_config_changed
+            )
+
+        self._direct_beam_area_editor.show()
+
+    def _on_direct_beam_area_config_changed(self, config: dict) -> None:
+        """Called when the direct beam area configuration changes."""
+        self._direct_beam_area_config = config
+        self._redraw_direct_beam_area()
+
+    def _redraw_direct_beam_area(self, *args) -> None:
+        """Redraw the direct beam area if it is currently enabled.
+
+        Also connected to `image_view_loaded` and `beam_vector_changed`, so
+        the area follows the beam and survives re-renders of the view.
+        """
+        if (
+            self.image_mode != ViewType.cartesian
+            or not self.ui.action_draw_direct_beam_area.isChecked()
+        ):
+            return
+
+        self._remove_direct_beam_area_from_cartesian()
+        self._plot_direct_beam_area()
+
+    def _plot_direct_beam_area(self) -> None:
+        """Plot a circle centered on the direct beam on the cartesian view."""
+        canvas = self.active_canvas
+        iviewer = getattr(canvas, 'iviewer', None)
+        if iviewer is None or not hasattr(iviewer, 'dplane'):
+            # Cartesian view has not been generated yet. This will be
+            # called again when it is (via `image_view_loaded`).
+            return
+
+        config = self._direct_beam_area_config
+
+        # Map the beam position onto the cartesian virtual plane, the same
+        # way the beam marker does, so the circle is centered on it (mm).
+        dplane = iviewer.dplane
+        center = None
+        for panel in iviewer.instr.detectors.values():
+            xy = panel.map_to_plane(
+                np.atleast_2d(panel.beam_position), dplane.rmat, dplane.tvec
+            )[0]
+            if not np.any(np.isnan(xy)):
+                center = tuple(xy)
+                break
+
+        if center is None:
+            return
+
+        radius = config['diameter'] / 2
+
+        from matplotlib.patches import Circle as CirclePatch
+        from matplotlib.colors import to_rgba
+
+        if config['fill_enabled']:
+            fill_color = to_rgba(config['fill_color'], config['fill_alpha'])
+            circle_fill = CirclePatch(
+                center,
+                radius,
+                fill=True,
+                facecolor=fill_color,
+                edgecolor='none',
+            )
+            canvas.axis.add_patch(circle_fill)
+            self._direct_beam_area_artists.append(circle_fill)
+
+        if config['outline_enabled']:
+            circle_line = CirclePatch(
+                center,
+                radius,
+                fill=False,
+                edgecolor=config['line_color'],
+                linewidth=config['line_width'],
+            )
+            canvas.axis.add_patch(circle_line)
+            self._direct_beam_area_artists.append(circle_line)
+
+        canvas.draw_idle()
+
+    def _remove_direct_beam_area_from_cartesian(self) -> None:
+        """Remove the direct beam area from the cartesian view."""
+        if not self._direct_beam_area_artists:
+            return
+
+        for artist in self._direct_beam_area_artists:
+            try:
+                artist.remove()
+            except (NotImplementedError, ValueError):
+                # Already removed (e.g., the figure was cleared)
+                pass
+
+        self._direct_beam_area_artists = []
+
+        canvas = self.active_canvas
+        if canvas is not None:
+            canvas.draw_idle()
 
     def on_action_draw_fiddle_axes_toggled(self, checked: bool) -> None:
         """Toggle the FIDDLE axes on the cartesian view."""
