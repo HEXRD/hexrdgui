@@ -328,6 +328,7 @@ class HexrdConfig(QObject, metaclass=QSingleton):
         self.wppf_background_lineout: list[Any] | None = None
         self.wppf_amorphous_lineout: list[Any] | None = None
         self.wppf_tds_lineout: list[Any] | None = None
+        self.wppf_incoherent_lineout: list[Any] | None = None
         self._auto_picked_data = None
         self.last_unscaled_azimuthal_integral_data = None
         self._threshold_data: dict[str, Any] = {}
@@ -3052,6 +3053,16 @@ class HexrdConfig(QObject, metaclass=QSingleton):
             self.rerender_wppf.emit()
 
     @property
+    def display_wppf_incoherent(self) -> bool:
+        return self.wppf_settings.setdefault('display_incoherent', False)
+
+    @display_wppf_incoherent.setter
+    def display_wppf_incoherent(self, b: bool) -> None:
+        if self.display_wppf_incoherent != b:
+            self.wppf_settings['display_incoherent'] = b
+            self.rerender_wppf.emit()
+
+    @property
     def show_wppf_difference_axis(self) -> bool:
         return self.wppf_settings.setdefault('show_difference_axis', False)
 
@@ -3126,6 +3137,19 @@ class HexrdConfig(QObject, metaclass=QSingleton):
     def wppf_tds_style(self, s: dict) -> None:
         if self.wppf_tds_style != s:
             self.wppf_settings['tds_style'] = s
+            self.rerender_wppf.emit()
+
+    @property
+    def wppf_incoherent_style(self) -> dict:
+        settings = self.wppf_settings.setdefault('incoherent_style', {})
+        if not settings:
+            settings.update(copy.deepcopy(constants.DEFAULT_WPPF_INCOHERENT_STYLE))
+        return settings
+
+    @wppf_incoherent_style.setter
+    def wppf_incoherent_style(self, s: dict) -> None:
+        if self.wppf_incoherent_style != s:
+            self.wppf_settings['incoherent_style'] = s
             self.rerender_wppf.emit()
 
     @property
