@@ -11,6 +11,8 @@ def test_form_view_saturation_level(main_window: MainWindow) -> None:
     config = HexrdConfig()
     widget = main_window.instrument_form_view_widget
     box = widget.ui.cal_det_saturation
+    # The form view only syncs with the config when its tab is shown
+    widget.update_gui_from_config()
     path = ['detectors', widget.get_current_detector(), 'saturation_level']
 
     for value in (2.0**32 - 1, math.inf):
