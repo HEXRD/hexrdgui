@@ -27,11 +27,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
-from hexrd.hedm.find_orientations import find_orientations
+from hexrd.hedm.experiment import SeedSearch
+from hexrd.hedm.find_orientations import _find_peaks, find_orientations
 import hexrd.hedm.find_orientations as orientation_workflow
 
 from hexrdgui.hexrd_config import HexrdConfig
 from hexrdgui.indexing.create_config import create_indexing_config
+from hexrdgui.indexing.indexing_results_dialog import IndexingResultsDialog
 from hexrdgui.main_window import MainWindow
 
 from utils import select_files_when_asked
@@ -152,6 +154,49 @@ def test_hedm_full_workflow(
     # ── Step G: accept IndexingResultsDialog → start fit grains ────────
     indexing_dialog = runner.indexing_results_dialog
     assert indexing_dialog is not None
+
+    # Leaving a grain out of the table should leave more of the labeled
+    # spots unindexed, which is what this diagnostic is meant to reveal.
+    def unindexed_spots(dialog: IndexingResultsDialog) -> tuple[np.ndarray, int]:
+        dialog.ui.show_unindexed_spots.setChecked(True)
+        return dialog.cached_unindexed_spots[dialog.current_hkl]
+
+    unindexed, num_labeled = unindexed_spots(indexing_dialog)
+    missing_grain_dialog = IndexingResultsDialog(
+        runner.ome_maps, runner.grains_table[1:]
+    )
+    qtbot.addWidget(missing_grain_dialog.ui)
+    missing_unindexed, missing_num_labeled = unindexed_spots(missing_grain_dialog)
+    print(f'Unindexed spots: {len(unindexed)} of {num_labeled}, ', end='')
+    print(f'{len(missing_unindexed)} without grain 0')
+    assert num_labeled > 0
+    assert missing_num_labeled == num_labeled
+    assert len(missing_unindexed) > len(unindexed)
+    assert set(map(tuple, unindexed)) <= set(map(tuple, missing_unindexed))
+    label = indexing_dialog.ui.unindexed_spots_label.text()
+    expected_label = f'{len(unindexed)} of {num_labeled} labeled spots unindexed'
+    assert label == f'{expected_label} ({len(unindexed) / num_labeled:.1%})'
+
+    # The labels should be the peaks that the seed search found on the maps
+    # it indexed, even with another method's defaults merged into the
+    # config, as happens when the settings are loaded at startup.
+    find_orientations_config = HexrdConfig().indexing_config['find_orientations']
+    seed_search = SeedSearch.from_dict(find_orientations_config['seed_search'], 0.5)
+    maps = runner.orientation_maps
+    num_spots, coms = _find_peaks(maps.ring_maps[0].copy(), seed_search)
+    coms = coms[:num_spots]
+    omes = maps.omega_edges[0] + (0.5 + coms[:, 0]) * (maps.omegas[1] - maps.omegas[0])
+    etas = maps.eta_edges[0] + (0.5 + coms[:, 1]) * maps.eta_step
+    expected = np.degrees(np.column_stack((etas, omes)))
+
+    method = find_orientations_config['seed_search']['method']
+    other_method = next(x for x in ('label', 'blob_log') if x not in method)
+    method[other_method] = {}
+    labeled = missing_grain_dialog.generate_labeled_spots()
+    del method[other_method]
+    assert len(labeled) == num_labeled
+    np.testing.assert_allclose((labeled - expected + 180) % 360 - 180, 0, atol=1e-8)
+
     indexing_dialog.ui.accept()
     QApplication.processEvents()
 

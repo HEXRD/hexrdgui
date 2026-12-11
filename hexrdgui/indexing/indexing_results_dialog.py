@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 import copy
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
@@ -10,12 +12,15 @@ from PySide6.QtCore import Signal, QObject, Qt, QTimer
 from PySide6.QtWidgets import QFileDialog, QSizePolicy, QWidget
 
 from hexrd.cli.fit_grains import GrainData
+from hexrd.hedm.experiment import SeedSearch
+from hexrd.hedm.find_orientations import _find_peaks
 from hexrd.rotations import mapAngle
 
 from hexrdgui.color_map_editor import ColorMapEditor
 from hexrdgui.create_hedm_instrument import create_hedm_instrument
 from hexrdgui.grains_viewer_dialog import GrainsViewerDialog
 from hexrdgui.hexrd_config import HexrdConfig
+from hexrdgui.indexing.eta_omega_maps import EtaOmeMaps, filter_maps
 from hexrdgui.indexing.utils import write_grains_txt
 from hexrdgui.navigation_toolbar import NavigationToolbar
 from hexrdgui.scaling import SCALING_OPTIONS
@@ -23,6 +28,10 @@ from hexrdgui.ui_loader import UiLoader
 from hexrdgui.utils import block_signals
 from hexrdgui.utils.dialog import add_help_url
 from hexrdgui.utils.matplotlib import remove_artist
+
+if TYPE_CHECKING:
+    from matplotlib.collections import PathCollection
+    from numpy.typing import NDArray
 
 
 class IndexingResultsDialog(QObject):
@@ -52,6 +61,10 @@ class IndexingResultsDialog(QObject):
         # Cache the sim results so we only have to compute them once
         self.cached_sim_results: dict[tuple[str, int], Any] = {}
 
+        # Unindexed spots and the number of labeled spots for each hkl
+        self.cached_unindexed_spots: dict[str, tuple[NDArray[np.float64], int]] = {}
+        self._unindexed_lines: PathCollection | None = None
+
         self.setup_plot()
         self.setup_color_map()
         self.setup_grain_id_options()
@@ -67,6 +80,7 @@ class IndexingResultsDialog(QObject):
         self.ui.grain_id.currentIndexChanged.connect(self.update_spots)
         self.ui.show_all_grains.toggled.connect(self.show_all_grains_toggled)
         self.ui.export_grains.clicked.connect(self.on_export_grains_clicked)
+        self.ui.show_unindexed_spots.toggled.connect(self.update_unindexed_spots)
 
         self.ui.accepted.connect(self.accepted.emit)
         self.ui.rejected.connect(self.rejected.emit)
@@ -298,6 +312,7 @@ class IndexingResultsDialog(QObject):
         im.set_norm(self.norm)
 
         self.update_spots()
+        self.update_unindexed_spots()
 
         im.set_extent(self.extent)
 
@@ -365,11 +380,14 @@ class IndexingResultsDialog(QObject):
         self.cached_sim_results[cache_key] = sim_data
         return sim_data
 
-    def generate_spots_data(self) -> np.ndarray:
+    def generate_spots_data(self, grain_ids: list[int] | None = None) -> np.ndarray:
+        if grain_ids is None:
+            grain_ids = self.selected_grain_ids
+
         hkl_str = self.current_hkl
 
         all_angles = []
-        for grain_id in self.selected_grain_ids:
+        for grain_id in grain_ids:
             # This will return cached results if they are available
             sim_data = self.simulate_rotation_series(hkl_str, grain_id)
 
@@ -389,6 +407,98 @@ class IndexingResultsDialog(QObject):
 
     def create_spots(self) -> None:
         self.spots = self.generate_spots_data()
+
+    @property
+    def show_unindexed_spots(self) -> bool:
+        return self.ui.show_unindexed_spots.isChecked()
+
+    @property
+    def seed_search_maps(self) -> EtaOmeMaps:
+        # Find orientations labels spots on the filtered maps, so apply the
+        # same filtering here as the eta omega maps viewer does.
+        if not hasattr(self, '_seed_search_maps'):
+            maps = copy.copy(self.ome_maps)
+            # The filter works in place, so filter a copy of the data
+            maps.dataStore = self.ome_maps.dataStore.copy()
+            config = HexrdConfig().indexing_config['find_orientations']
+            filter_maps(maps, config['orientation_maps'])
+            self._seed_search_maps = maps
+
+        return self._seed_search_maps
+
+    def generate_labeled_spots(self) -> NDArray[np.float64]:
+        # Label spots for the current hkl the same way that the seed search
+        # does. Returns the (eta, omega) spot centers in degrees.
+        config = HexrdConfig().indexing_config['find_orientations']
+
+        # Defaults for other methods may have been merged into the method
+        # dict. Use the first one, as the eta omega maps viewer does.
+        seed_search_config = copy.copy(config['seed_search'])
+        method = seed_search_config['method']
+        method_name = next(iter(method))
+        seed_search_config['method'] = {method_name: method[method_name]}
+        seed_search = SeedSearch.from_dict(
+            seed_search_config, config['omega']['tolerance']
+        )
+
+        # The peak finder cleans the map in place, so give it a copy
+        ring_map = self.seed_search_maps.dataStore[self.current_hkl_index].copy()
+        num_spots, coms = _find_peaks(ring_map, seed_search)
+        coms = coms[:num_spots]
+        coms = coms[~np.isnan(coms[:, 0])]
+
+        # Convert bin indices to angles as the seed search does
+        maps = self.ome_maps
+        ome_step = maps.omegas[1] - maps.omegas[0]
+        eta_step = maps.etas[1] - maps.etas[0]
+        omes = maps.omeEdges[0] + (0.5 + coms[:, 0]) * ome_step
+        etas = maps.etaEdges[0] + (0.5 + coms[:, 1]) * eta_step
+        etas = mapAngle(etas, self.eta_period)
+
+        return np.degrees(np.column_stack((etas, omes)))
+
+    def update_unindexed_spots(self) -> None:
+        if self._unindexed_lines is not None:
+            remove_artist(self._unindexed_lines)
+            self._unindexed_lines = None
+
+        label = self.ui.unindexed_spots_label
+        label.clear()
+        if not self.show_unindexed_spots:
+            self.draw()
+            return
+
+        if self.current_hkl not in self.cached_unindexed_spots:
+            labeled = self.generate_labeled_spots()
+
+            # Compare against every grain, not just the ones being shown
+            all_grains = list(range(len(self.grains_table)))
+            predicted = self.generate_spots_data(all_grains)
+
+            config = HexrdConfig().indexing_config['find_orientations']
+            tolerances = (config['eta']['tolerance'], config['omega']['tolerance'])
+            unindexed = find_unindexed_spots(labeled, predicted, tolerances)
+            self.cached_unindexed_spots[self.current_hkl] = (
+                labeled[unindexed],
+                len(labeled),
+            )
+
+        spots, num_labeled = self.cached_unindexed_spots[self.current_hkl]
+        text = f'{len(spots)} of {num_labeled} labeled spots unindexed'
+        if num_labeled:
+            text += f' ({len(spots) / num_labeled:.1%})'
+        label.setText(text)
+        if spots.size:
+            self._unindexed_lines = self.ax.scatter(
+                x=spots[:, 0],
+                y=spots[:, 1],
+                s=40,
+                c='red',
+                marker='x',
+                zorder=3,
+            )
+
+        self.draw()
 
     def update_cmap_bounds(self) -> None:
         if not hasattr(self, 'color_map_editor'):
@@ -413,3 +523,21 @@ class IndexingResultsDialog(QObject):
         self.ui.show_results.setText(show_results_text)
 
         self._plot_grains_mode = b
+
+
+def find_unindexed_spots(
+    labeled: NDArray[np.float64],
+    predicted: NDArray[np.float64],
+    tolerances: tuple[float, float],
+) -> NDArray[np.bool_]:
+    """Flag the labeled spots that no predicted spot lies within tolerance of
+
+    Spots are (eta, omega) rows and tolerances are (eta, omega), all in
+    degrees. Angle differences wrap around 360 degrees.
+    """
+    unindexed = np.ones(len(labeled), dtype=bool)
+    for i, spot in enumerate(labeled):
+        diff = np.abs((predicted - spot + 180) % 360 - 180)
+        unindexed[i] = not np.any(np.all(diff <= tolerances, axis=1))
+
+    return unindexed

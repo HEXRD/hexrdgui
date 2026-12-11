@@ -111,6 +111,25 @@
           </property>
          </widget>
         </item>
+        <item row="4" column="0" colspan="4">
+         <widget class="QCheckBox" name="show_unindexed_spots">
+          <property name="toolTip">
+           <string>Label spots on the current eta omega map the same way that the find-orientations seed search does, and mark the ones that no grain predicts a reflection for, within the find-orientations eta and omega tolerances.
+
+These may come from grains that were missed during indexing, but they may also come from other phases, twins, noise, or spots at panel edges.</string>
+          </property>
+          <property name="text">
+           <string>Show unindexed spots?</string>
+          </property>
+         </widget>
+        </item>
+        <item row="5" column="0" colspan="4">
+         <widget class="QLabel" name="unindexed_spots_label">
+          <property name="text">
+           <string/>
+          </property>
+         </widget>
+        </item>
         <item row="7" column="2" colspan="2">
          <spacer name="verticalSpacer_3">
           <property name="orientation">
@@ -157,6 +176,7 @@
   <tabstop>show_results</tabstop>
   <tabstop>grain_id</tabstop>
   <tabstop>show_all_grains</tabstop>
+  <tabstop>show_unindexed_spots</tabstop>
   <tabstop>export_grains</tabstop>
  </tabstops>
  <resources/>
