@@ -91,6 +91,7 @@
       </property>
       <addaction name="action_save_config_hexrd"/>
       <addaction name="action_save_config_yaml"/>
+      <addaction name="action_save_config_poni"/>
      </widget>
      <widget class="QMenu" name="menu_save_materials">
       <property name="title">
@@ -717,6 +718,14 @@
   <action name="action_save_config_hexrd">
    <property name="text">
     <string>HEXRD</string>
+   </property>
+  </action>
+  <action name="action_save_config_poni">
+   <property name="text">
+    <string>PONI</string>
+   </property>
+   <property name="toolTip">
+    <string>Save the instrument as pyFAI PONI file(s), one per detector</string>
    </property>
   </action>
   <action name="action_apply_pixel_solid_angle_correction">

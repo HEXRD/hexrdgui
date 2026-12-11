@@ -19,6 +19,7 @@ import yaml
 
 import hexrd.imageseries.save
 from hexrd.core.config.loader import NumPyIncludeLoader
+from hexrd.core.instrument.poni import poni_files_to_config, write_instrument_poni
 from hexrd.instrument import calc_beam_vec, HEDMInstrument
 from hexrd.instrument.constants import PHYSICS_PACKAGE_DEFAULTS, PINHOLE_DEFAULTS
 from hexrd.instrument.detector_coatings import Coating, Filter, Phosphor
@@ -1277,9 +1278,13 @@ class HexrdConfig(QObject, metaclass=QSingleton):
 
     def load_instrument_config(
         self,
-        path: str | Path | h5py.File,
+        path: str | Path | h5py.File | Sequence[str | Path],
         import_raw: bool = False,
+        poni_options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        # `path` may be a list of PONI files (one panel each). `poni_options`
+        # are passed to hexrd's `poni_files_to_config()` (beam angles,
+        # energy, detector shapes).
         old_detectors = self.detector_names
 
         rme = self.rotation_matrix_euler()
@@ -1303,14 +1308,23 @@ class HexrdConfig(QObject, metaclass=QSingleton):
 
             return utils.instr_to_internal_dict(instr)
 
+        def read_poni() -> dict[str, Any]:
+            paths = [path] if isinstance(path, (str, Path)) else list(path)
+            conf = poni_files_to_config(paths, **(poni_options or {}))
+            instr = HEDMInstrument(conf, tilt_calibration_mapping=rme)
+            return utils.instr_to_internal_dict(instr)
+
         formats = {
             '.yml': read_yaml,
             '.yaml': read_yaml,
             '.hexrd': read_hexrd,
+            '.poni': read_poni,
         }
 
         if isinstance(path, h5py.File):
             ext = '.hexrd'
+        elif isinstance(path, (list, tuple)):
+            ext = Path(path[0]).suffix.lower()
         else:
             ext = Path(path).suffix
 
@@ -1352,7 +1366,10 @@ class HexrdConfig(QObject, metaclass=QSingleton):
         self,
         output_file: str | Path | h5py.File,
         remove_rois: bool = False,
-    ) -> None:
+    ) -> list[Path] | None:
+        # For PONI, `output_file` is a .poni file (one-panel instrument) or a
+        # directory that gets one <panel>.poni per panel. The written paths
+        # are returned.
         from hexrdgui.create_hedm_instrument import create_hedm_instrument
 
         styles = {
@@ -1362,6 +1379,8 @@ class HexrdConfig(QObject, metaclass=QSingleton):
 
         if isinstance(output_file, h5py.File):
             ext = '.hexrd'
+        elif Path(output_file).suffix == '.poni' or Path(output_file).is_dir():
+            ext = '.poni'
         else:
             ext = Path(output_file).suffix
             if ext not in styles:
@@ -1372,7 +1391,11 @@ class HexrdConfig(QObject, metaclass=QSingleton):
             for panel in instr.detectors.values():
                 panel._roi = None
 
+        if ext == '.poni':
+            return write_instrument_poni(instr, output_file)
+
         instr.write_config(output_file, style=styles[ext])
+        return None
 
     def load_materials(self, f: str | Path) -> None:
         beam_energy = valWUnit('beam', 'energy', self.beam_energy, 'keV')
