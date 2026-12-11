@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import warnings
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
@@ -78,6 +79,7 @@ from hexrdgui.physics_package_manager_dialog import PhysicsPackageManagerDialog
 from hexrdgui.pinhole_mask_dialog import PinholeMaskDialog
 from hexrdgui.pinhole_panel_buffer import generate_pinhole_panel_buffer
 from hexrdgui.polarization_options_dialog import PolarizationOptionsDialog
+from hexrdgui.poni_load_dialog import PoniLoadDialog
 from hexrdgui.progress_dialog import ProgressDialog
 from hexrdgui.rerun_clustering_dialog import RerunClusteringDialog
 from hexrdgui.save_images_dialog import SaveImagesDialog
@@ -226,6 +228,9 @@ class MainWindow(QObject):
         )
         self.ui.action_save_config_hexrd.triggered.connect(
             self.on_action_save_config_hexrd_triggered
+        )
+        self.ui.action_save_config_poni.triggered.connect(
+            self.on_action_save_config_poni_triggered
         )
         self.ui.action_open_materials.triggered.connect(
             self.on_action_open_materials_triggered
@@ -524,20 +529,51 @@ class MainWindow(QObject):
         self.update_config_gui()
 
     def on_action_open_config_file_triggered(self) -> None:
-        selected_file, selected_filter = QFileDialog.getOpenFileName(
+        selected_files, selected_filter = QFileDialog.getOpenFileNames(
             self.ui,
             'Load Configuration',
             HexrdConfig().working_dir,
-            'HEXRD files (*.hexrd *.yaml *.yml)',
+            'Instrument files (*.hexrd *.yaml *.yml *.poni)',
         )
 
-        if selected_file:
-            path = Path(selected_file)
-            HexrdConfig().working_dir = str(path.parent)
+        if not selected_files:
+            return
 
-            HexrdConfig().load_instrument_config(str(path))
+        HexrdConfig().working_dir = str(Path(selected_files[0]).parent)
 
-    def _save_config(self, extension: str, filter: str) -> None:
+        if all(Path(f).suffix.lower() == '.poni' for f in selected_files):
+            # One PONI file per detector
+            self.load_poni_files(selected_files)
+        elif len(selected_files) > 1:
+            msg = 'Only PONI files (one per detector) can be loaded together'
+            QMessageBox.critical(self.ui, 'HEXRD', msg)
+        else:
+            HexrdConfig().load_instrument_config(selected_files[0])
+
+    def load_poni_files(self, paths: Sequence[str | Path]) -> None:
+        paths = list(paths)
+        try:
+            dialog = PoniLoadDialog(paths, self.ui)
+        except Exception as e:
+            msg = f'Failed to read the PONI file(s):\n\n{e}'
+            QMessageBox.critical(self.ui, 'HEXRD', msg)
+            return
+
+        if not dialog.exec():
+            return
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            HexrdConfig().load_instrument_config(paths, poni_options=dialog.options)
+
+        self._show_caught_warnings(caught)
+
+    def _show_caught_warnings(self, caught: list[warnings.WarningMessage]) -> None:
+        messages = [str(w.message) for w in caught if w.category is UserWarning]
+        if messages:
+            QMessageBox.warning(self.ui, 'HEXRD', '\n\n'.join(messages))
+
+    def _save_config(self, extension: str, filter: str) -> list[Path] | None:
         selected_file, selected_filter = QFileDialog.getSaveFileName(
             self.ui, 'Save Configuration', HexrdConfig().working_dir, filter
         )
@@ -549,11 +585,49 @@ class MainWindow(QObject):
             HexrdConfig().working_dir = str(Path(selected_file).parent)
             return HexrdConfig().save_instrument_config(selected_file)
 
+        return None
+
     def on_action_save_config_hexrd_triggered(self) -> None:
         self._save_config('.hexrd', 'HEXRD files (*.hexrd)')
 
     def on_action_save_config_yaml_triggered(self) -> None:
         self._save_config('.yml', 'YAML files (*.yml)')
+
+    def on_action_save_config_poni_triggered(self) -> None:
+        # A PONI file holds one detector. With several detectors, ask for a
+        # directory and write <detector>.poni for each.
+        detectors = HexrdConfig().detector_names
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            if len(detectors) == 1:
+                self._save_config('.poni', 'PONI files (*.poni)')
+            else:
+                directory = QFileDialog.getExistingDirectory(
+                    self.ui,
+                    'Select Directory for the PONI Files (one per detector)',
+                    HexrdConfig().working_dir,
+                )
+                if not directory:
+                    return
+
+                existing = [
+                    f'{d}.poni'
+                    for d in detectors
+                    if Path(directory, f'{d}.poni').exists()
+                ]
+                if existing:
+                    msg = 'Overwrite these files?\n\n' + '\n'.join(existing)
+                    if QMessageBox.question(self.ui, 'HEXRD', msg) != (
+                        QMessageBox.StandardButton.Yes
+                    ):
+                        return
+
+                HexrdConfig().working_dir = directory
+                paths = HexrdConfig().save_instrument_config(directory) or []
+                msg = f'Wrote to {directory}:\n\n' + '\n'.join(p.name for p in paths)
+                QMessageBox.information(self.ui, 'HEXRD', msg)
+
+        self._show_caught_warnings(caught)
 
     def open_grain_fitting_results(self) -> None:
         selected_file, _ = QFileDialog.getOpenFileName(
@@ -1997,6 +2071,10 @@ class MainWindow(QObject):
 
     def dropEvent(self, paths: Sequence[str | Path]) -> None:
         ext = Path(paths[0]).suffix.lower()
+        if all(Path(p).suffix.lower() == '.poni' for p in paths):
+            # PONI instrument files, one per detector
+            self.load_poni_files(paths)
+            return
         if len(paths) == 1 and ext in ('.h5', '.hdf5'):
             try:
                 # Try loading it as a state file
