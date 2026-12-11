@@ -104,6 +104,8 @@ fit_grains:
 
   tth_max: false # true, false, or a non-negative value, defaults to true
 
+  eta_mask: null # degrees, defaults to find_orientations:eta:mask if null
+
 
 
 ####################################################
