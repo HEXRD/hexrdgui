@@ -33,6 +33,7 @@ class WppfRunner:
         HexrdConfig().wppf_background_lineout = None
         HexrdConfig().wppf_amorphous_lineout = None
         HexrdConfig().wppf_tds_lineout = None
+        HexrdConfig().wppf_incoherent_lineout = None
 
         HexrdConfig().rerender_wppf.emit()
 
@@ -143,6 +144,25 @@ class WppfRunner:
             tds_lineout = [x, y]
 
         HexrdConfig().wppf_tds_lineout = tds_lineout
+
+        # Compute incoherent scattering lineout, if applicable
+        incoherent_lineout = []
+        if obj.incoherent_model is not None:
+            x = obj.tth_list
+            y = np.zeros(x.shape)
+            models = obj.incoherent_model.incoherent_models
+            for p in models:
+                for k in models[p]:
+                    y += obj.calculate_scaled_incoherent_signal(p, k)
+
+            if len(background) > 1:
+                # background[1] is the background intensity.
+                # We will automatically add the background, if present.
+                y += background[1]
+
+            incoherent_lineout = [x, y]
+
+        HexrdConfig().wppf_incoherent_lineout = incoherent_lineout
 
         HexrdConfig().rerender_wppf.emit()
 

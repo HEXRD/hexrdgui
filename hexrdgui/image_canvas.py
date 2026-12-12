@@ -118,6 +118,7 @@ class ImageCanvas(InteractiveCanvasMixin, FigureCanvas):
         self.wppf_background_plot: Line2D | None = None
         self.wppf_amorphous_plot: Line2D | None = None
         self.wppf_tds_plot: Line2D | None = None
+        self.wppf_incoherent_plot: Line2D | None = None
         self.wppf_difference_plot: Line2D | None = None
         self.wppf_difference_axis: Axes | None = None
         self.auto_picked_data_artists: list[Any] = []
@@ -294,6 +295,10 @@ class ImageCanvas(InteractiveCanvasMixin, FigureCanvas):
         if self.wppf_tds_plot:
             remove_artist(self.wppf_tds_plot)
             self.wppf_tds_plot = None
+
+        if self.wppf_incoherent_plot:
+            remove_artist(self.wppf_incoherent_plot)
+            self.wppf_incoherent_plot = None
 
         if self.wppf_difference_plot:
             remove_artist(self.wppf_difference_plot)
@@ -2029,6 +2034,11 @@ class ImageCanvas(InteractiveCanvasMixin, FigureCanvas):
         if HexrdConfig().display_wppf_tds and tds:
             style = HexrdConfig().wppf_tds_style
             (self.wppf_tds_plot,) = axis.plot(*tds, **style)
+
+        incoherent = HexrdConfig().wppf_incoherent_lineout
+        if HexrdConfig().display_wppf_incoherent and incoherent:
+            style = HexrdConfig().wppf_incoherent_style
+            (self.wppf_incoherent_plot,) = axis.plot(*incoherent, **style)
 
         last_lineout = HexrdConfig().last_unscaled_azimuthal_integral_data
         diff_axis = self.wppf_difference_axis

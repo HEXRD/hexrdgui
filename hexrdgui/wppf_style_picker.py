@@ -16,6 +16,7 @@ class WppfStylePicker(QObject):
         self,
         amorphous_visible: bool = False,
         tds_visible: bool = False,
+        incoherent_visible: bool = False,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -31,6 +32,7 @@ class WppfStylePicker(QObject):
 
         self.ui.amorphous_group.setVisible(amorphous_visible)
         self.ui.tds_group.setVisible(tds_visible)
+        self.ui.incoherent_group.setVisible(incoherent_visible)
 
         self.setup_combo_boxes()
         self.setup_connections()
@@ -58,6 +60,10 @@ class WppfStylePicker(QObject):
         self.ui.tds_line_style.currentIndexChanged.connect(self.update_config)
         self.ui.tds_line_width.valueChanged.connect(self.update_config)
 
+        self.ui.incoherent_color.clicked.connect(self.pick_color)
+        self.ui.incoherent_line_style.currentIndexChanged.connect(self.update_config)
+        self.ui.incoherent_line_width.valueChanged.connect(self.update_config)
+
         # Reset the style if the dialog is rejected
         self.ui.rejected.connect(self.reset_style)
 
@@ -74,6 +80,7 @@ class WppfStylePicker(QObject):
             self.ui.background_line_style.addItem(s)
             self.ui.amorphous_line_style.addItem(s)
             self.ui.tds_line_style.addItem(s)
+            self.ui.incoherent_line_style.addItem(s)
 
     @property
     def all_widgets(self) -> list:
@@ -91,6 +98,9 @@ class WppfStylePicker(QObject):
             self.ui.tds_color,
             self.ui.tds_line_style,
             self.ui.tds_line_width,
+            self.ui.incoherent_color,
+            self.ui.incoherent_line_style,
+            self.ui.incoherent_line_width,
         ]
 
     def reset_style(self) -> None:
@@ -117,6 +127,7 @@ class WppfStylePicker(QObject):
             'background': HexrdConfig().wppf_background_style,
             'amorphous': HexrdConfig().wppf_amorphous_style,
             'tds': HexrdConfig().wppf_tds_style,
+            'incoherent': HexrdConfig().wppf_incoherent_style,
         }
 
     @style_config.setter
@@ -125,6 +136,7 @@ class WppfStylePicker(QObject):
         HexrdConfig().wppf_background_style = v['background']
         HexrdConfig().wppf_amorphous_style = v['amorphous']
         HexrdConfig().wppf_tds_style = v['tds']
+        HexrdConfig().wppf_incoherent_style = v['incoherent']
 
     @property
     def style_gui(self) -> dict:
@@ -133,6 +145,7 @@ class WppfStylePicker(QObject):
             'background': self.background_style_gui,
             'amorphous': self.amorphous_style_gui,
             'tds': self.tds_style_gui,
+            'incoherent': self.incoherent_style_gui,
         }
 
     @style_gui.setter
@@ -141,6 +154,7 @@ class WppfStylePicker(QObject):
         self.background_style_gui = v['background']
         self.amorphous_style_gui = v['amorphous']
         self.tds_style_gui = v['tds']
+        self.incoherent_style_gui = v['incoherent']
 
     @property
     def plot_style_gui(self) -> dict:
@@ -200,6 +214,20 @@ class WppfStylePicker(QObject):
         self.ui.tds_line_style.setCurrentText(v['ls'])
         self.ui.tds_line_width.setValue(v['lw'])
 
+    @property
+    def incoherent_style_gui(self) -> dict:
+        return {
+            'c': self.ui.incoherent_color.text(),
+            'ls': self.ui.incoherent_line_style.currentText(),
+            'lw': self.ui.incoherent_line_width.value(),
+        }
+
+    @incoherent_style_gui.setter
+    def incoherent_style_gui(self, v: dict) -> None:
+        self.ui.incoherent_color.setText(v['c'])
+        self.ui.incoherent_line_style.setCurrentText(v['ls'])
+        self.ui.incoherent_line_width.setValue(v['lw'])
+
     def pick_color(self) -> None:
         # This should only be called by signals/slots
         # It uses the sender() to get the button that called it
@@ -219,6 +247,7 @@ class WppfStylePicker(QObject):
             self.ui.background_color,
             self.ui.amorphous_color,
             self.ui.tds_color,
+            self.ui.incoherent_color,
         ]
         for b in buttons:
             b.setStyleSheet(f'QPushButton {{background-color: {b.text()}}}')
