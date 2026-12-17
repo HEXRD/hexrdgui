@@ -1288,7 +1288,9 @@ class HexrdConfig(QObject, metaclass=QSingleton):
             with open(path, 'r') as f:
                 conf = yaml.load(f, Loader=NumPyIncludeLoader)
 
-            instr = HEDMInstrument(conf, tilt_calibration_mapping=rme)
+            instr = HEDMInstrument(
+                conf, tilt_calibration_mapping=rme, config_dir=Path(path).parent
+            )
             return utils.instr_to_internal_dict(instr)
 
         def read_hexrd() -> dict[str, Any]:
@@ -1357,6 +1359,7 @@ class HexrdConfig(QObject, metaclass=QSingleton):
 
         styles = {
             '.yml': 'yaml',
+            '.yaml': 'yaml',
             '.hexrd': 'hdf5',
         }
 
@@ -1625,6 +1628,9 @@ class HexrdConfig(QObject, metaclass=QSingleton):
         dist_func_path = ['distortion', 'function_name']
         if len(path) > 3 and path[2:4] == dist_func_path:
             cur_val = cur_val[path[0]][path[1]]
+            if value == 'pixel_map_3d':
+                # Only an instrument file can supply the fixed map geometry.
+                return
             if value == 'None' and 'distortion' in cur_val:
                 del cur_val['distortion']
             elif value != 'None':
@@ -2976,7 +2982,7 @@ class HexrdConfig(QObject, metaclass=QSingleton):
 
     @staticmethod
     def num_distortion_parameters(func_name: str) -> int:
-        if func_name == 'None':
+        if func_name in ('None', 'pixel_map_3d'):
             return 0
         elif func_name in ('GE_41RT', 'GE_41RT_newton'):
             return 6

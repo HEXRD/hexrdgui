@@ -133,6 +133,10 @@ class CalTreeItemModel(BaseTreeItemModel):
             index.column() == VALUE_COL
             and item.child_count() == 0
             and item.data(KEY_COL) not in non_editable_keys
+            and not (
+                item.data(KEY_COL) == 'function_name'
+                and item.data(VALUE_COL) == 'pixel_map_3d'
+            )
             and item.parent_item is not None
             and item.parent_item.data(KEY_COL) not in non_editable_parent_keys
         )
@@ -175,6 +179,13 @@ class CalTreeItemModel(BaseTreeItemModel):
         else:
             # Must be a root-level value. Just set it.
             cur_tree_item.set_data(VALUE_COL, cur_config)
+            return
+
+        if (
+            isinstance(cur_config, dict)
+            and cur_config.get('function_name') == 'pixel_map_3d'
+        ):
+            self.add_tree_item('function_name', 'pixel_map_3d', cur_tree_item)
             return
 
         blacklisted_keys = []

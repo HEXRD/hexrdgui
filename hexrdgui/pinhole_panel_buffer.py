@@ -23,7 +23,7 @@ def generate_pinhole_panel_buffer(instr: HEDMInstrument) -> dict:
             crit_angle = np.arctan(
                 2.0 * physics_package.pinhole_radius / physics_package.pinhole_thickness
             )
-            ptth, peta = det.pixel_angles()
+            ptth, peta = det.pixel_angles(origin=instr.tvec)
             ph_buffer[det_key] = ptth < crit_angle
     finally:
         instr.beam_vector = prev_beam_vector

@@ -33,8 +33,9 @@ def stereo_projection_of_polar_view(
 def project_intensity_detector(
     det: Any,
     interp_obj: RegularGridInterpolator,
+    origin: np.ndarray,
 ) -> np.ndarray:
-    tth, eta = np.degrees(det.pixel_angles())
+    tth, eta = np.degrees(det.pixel_angles(origin=origin))
     eta = mapAngle(eta, (0, 360.0), units='degrees')
     xi = (eta, tth)
     return interp_obj(xi)
@@ -47,7 +48,7 @@ def project_intensities_to_raw(
     raw_bkgsub: dict[str, np.ndarray] = {}
     for d in instr.detectors:
         det = instr.detectors[d]
-        raw_bkgsub[d] = project_intensity_detector(det, interp_obj)
+        raw_bkgsub[d] = project_intensity_detector(det, interp_obj, instr.tvec)
 
     return raw_bkgsub
 
@@ -88,7 +89,9 @@ def stereo_project(
     for d in instr_cp.detectors:
         intensity = np.empty((angs.shape[0],))
         det = instr_cp.detectors[d]
-        cart = det.angles_to_cart(angs[mask, :])
+        cart = det.angles_to_cart(
+            angs[mask, :], tvec_s=instr.tvec, apply_distortion=True
+        )
         out = det.interpolate_bilinear(cart, raw[d])
         intensity[mask] = out
         im = np.reshape(intensity, (stereo_size, stereo_size))

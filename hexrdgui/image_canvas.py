@@ -2752,7 +2752,9 @@ def transform_from_plain_cartesian_func(mode: str) -> Callable:
         xys: np.ndarray, panel: Detector, iviewer: IViewer
     ) -> np.ndarray:
         dplane = iviewer.dplane  # type: ignore[union-attr]
-        return panel.map_to_plane(xys, dplane.rmat, dplane.tvec)
+        return panel.map_to_plane(
+            xys, dplane.rmat, dplane.tvec, origin=iviewer.instr.tvec
+        )
 
     def to_angles(xys: np.ndarray, panel: Detector, iviewer: IViewer) -> np.ndarray:
         kwargs = {

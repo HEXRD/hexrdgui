@@ -12,8 +12,6 @@ if TYPE_CHECKING:
     from hexrd.instrument import HEDMInstrument
 import psutil
 
-from hexrd.gridutil import cellIndices
-
 from hexrdgui.constants import ViewType
 from hexrdgui.create_hedm_instrument import create_hedm_instrument
 from hexrdgui.hexrd_config import HexrdConfig
@@ -283,20 +281,15 @@ class InstrumentViewer:
                 panel.corner_ul,
             ]
         )
-        mp = panel.map_to_plane(corners, self.dplane.rmat, self.dplane.tvec)
+        mp = panel.map_to_plane(
+            corners, self.dplane.rmat, self.dplane.tvec, origin=self.instr.tvec
+        )
 
-        col_edges = self.dpanel.col_edge_vec
-        row_edges = self.dpanel.row_edge_vec
-        j_col = cellIndices(col_edges, mp[:, 0])
-        i_row = cellIndices(row_edges, mp[:, 1])
-
-        src = np.vstack([j_col, i_row]).T
-
-        # Save detector corners in pixel coordinates
+        # Keep subpixel coordinates on both planes. Rounding the four
+        # corners shifts the image relative to the projected overlays.
+        src = self.dpanel.cartToPixel(mp)[:, ::-1]
+        dst = panel.cartToPixel(corners)[:, ::-1]
         self.detector_corners[detector_id] = src
-
-        dst = panel.cartToPixel(corners, pixels=True)
-        dst = dst[:, ::-1]
 
         tform3 = tf.ProjectiveTransform.from_estimate(src, dst)
 
@@ -341,6 +334,7 @@ class InstrumentViewer:
     def update_images_dict(self) -> None:
         if HexrdConfig().any_intensity_corrections:
             self.images_dict = HexrdConfig().images_dict
+            HexrdConfig().apply_panel_buffer_to_images(self.images_dict)
 
     def update_detectors(self, detectors: list[str]) -> None:
         # If there are intensity corrections and the detector transform
@@ -411,60 +405,46 @@ class FakeDistortionObject:
     This maps the xys to the correct panel and applies the distortion
     """
 
+    requires_origin = False
+    valid_pixels = None
+
     def __init__(self, dpanel: Any, instr: HEDMInstrument) -> None:
         self.dpanel = dpanel
         self.instr = instr
 
     def apply(self, xys: np.ndarray) -> np.ndarray:
-        if all(x.distortion is None for x in self.instr.detectors.values()):
-            # No changes
-            return xys
-
-        # First, convert to angles
-        xys = xys.copy()
-        angs, _ = self.dpanel.cart_to_angles(xys)
-
-        # Project these angles on the instrument panels
-        for panel in self.instr.detectors.values():
-            if panel.distortion is None:
-                continue
-
-            # Convert to real panel cartesian
-            these_xys = panel.angles_to_cart(angs)
-            these_xys, valid = panel.clip_to_panel(these_xys)
-
-            # Apply the distortion
-            these_xys = panel.distortion.apply(these_xys)
-
-            # Push back to angles, and then xys on the fake dpanel
-            these_angs, _ = panel.cart_to_angles(these_xys)
-            xys[valid] = self.dpanel.angles_to_cart(these_angs)
-
-        return xys
+        return self._map(xys, inverse=False)
 
     def apply_inverse(self, xys: np.ndarray) -> np.ndarray:
+        return self._map(xys, inverse=True)
+
+    def _map(self, xys: np.ndarray, *, inverse: bool) -> np.ndarray:
         if all(x.distortion is None for x in self.instr.detectors.values()):
-            # No changes
             return xys
 
-        # First, convert to angles
-        xys = xys.copy()
-        angs, _ = self.dpanel.cart_to_angles(xys)
-
-        # Project these angles on the instrument panels
+        origin = self.instr.tvec
+        result = xys.copy()
         for panel in self.instr.detectors.values():
             if panel.distortion is None:
                 continue
 
-            # Convert to real panel cartesian
-            these_xys = panel.angles_to_cart(angs)
-            these_xys, valid = panel.clip_to_panel(these_xys)
+            xy = self.dpanel.map_to_plane(xys, panel.rmat, panel.tvec, origin=origin)
+            # Panel buffers refer to raw pixels. In the inverse direction
+            # the input is still ideal and can lie on either side of a gap.
+            if inverse:
+                raw = panel.apply_distortion(xy, origin=origin, inverse=True)
+            else:
+                raw = xy
+            clipped, valid = panel.clip_to_panel(raw)
+            if panel.distortion.requires_origin:
+                _, footprint = panel.clip_to_panel(xy, buffer_edges=False)
+                result[footprint & ~valid] = np.nan
+            if not valid.any():
+                continue
+            if not inverse:
+                clipped = panel.apply_distortion(clipped, origin=origin)
+            result[valid] = panel.map_to_plane(
+                clipped, self.dpanel.rmat, self.dpanel.tvec, origin=origin
+            )
 
-            # Apply the distortion
-            these_xys = panel.distortion.apply_inverse(these_xys)
-
-            # Push back to angles, and then xys on the fake dpanel
-            these_angs, _ = panel.cart_to_angles(these_xys)
-            xys[valid] = self.dpanel.angles_to_cart(these_angs)
-
-        return xys
+        return result

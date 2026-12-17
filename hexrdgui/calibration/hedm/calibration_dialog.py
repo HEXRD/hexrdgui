@@ -653,7 +653,14 @@ def compute_xyo(calibrators: list[Calibrator]) -> dict[str, list]:
             if panel.distortion is not None:
                 # The model results are not distorted
                 # Apply the distortion for the visualization
-                values[:, :2] = panel.distortion.apply_inverse(values[:, :2])
+                origins = panel.diffraction_origins(
+                    xfcapi.make_sample_rmat(instr.chi, values[:, 2]),
+                    instr.tvec,
+                    calibrator.grain_params[3:6],
+                )
+                values[:, :2] = panel.apply_distortion(
+                    values[:, :2], inverse=True, origin=origins
+                )
 
             xyo[det_key].append(values)
 
@@ -772,14 +779,13 @@ def compute_meas_angs(
             xy = xyo[:, :2]
             omes = xyo[:, 2]
 
-            # Undistort measured positions before converting to angles
+            rotations = xfcapi.make_sample_rmat(chi, omes)
             if panel.distortion is not None:
-                xy = panel.distortion.apply(xy)
+                origins = panel.diffraction_origins(rotations, tvec_s, tvec_c)
+                xy = panel.apply_distortion(xy, origin=origins)
 
-            n = len(omes)
-            result = np.empty((n, 3))
-            for i in range(n):
-                rmat_s = xfcapi.make_sample_rmat(chi, omes[i])
+            result = np.empty((len(omes), 3))
+            for i, rmat_s in enumerate(rotations):
                 tth_eta, _ = panel.cart_to_angles(
                     xy[i : i + 1],
                     rmat_s=rmat_s,

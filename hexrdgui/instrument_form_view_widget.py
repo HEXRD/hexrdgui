@@ -320,6 +320,21 @@ class InstrumentFormViewWidget(QObject):
 
             gui_yaml_paths = self.cfg.get_gui_yaml_paths(['detectors', 'detector_name'])
 
+            # A fixed map is loaded with the instrument. Display it only
+            # for that detector and allow the user to switch it off.
+            combo = self.ui.cal_det_function
+            distortion = self.cfg.detectors[cur_detector].get('distortion', {})
+            index = combo.findText('pixel_map_3d')
+            if distortion.get('function_name') == 'pixel_map_3d':
+                if index < 0:
+                    combo.addItem('pixel_map_3d')
+                    combo.model().item(combo.count() - 1).setEnabled(False)
+                params = distortion['parameters']
+                combo.setToolTip(params.get('map_file', 'Embedded pixel map'))
+            elif index >= 0:
+                combo.removeItem(index)
+                combo.setToolTip('')
+
             tilt_path = ['transform', 'tilt']
             dist_params_path = ['distortion', 'parameters']
             for var, path in gui_yaml_paths:

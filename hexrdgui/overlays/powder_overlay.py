@@ -14,6 +14,7 @@ from hexrd.material import unitcell
 
 from hexrd.instrument import switch_xray_source
 from hexrd.rotations import mapAngle
+from hexrd.transforms.xfcapi import make_sample_rmat
 from hexrd.xrdutil.phutil import invalidate_past_critical_beta
 from hexrd.utils.hkl import hkl_to_str
 
@@ -501,23 +502,19 @@ class PowderOverlay(Overlay, PolarDistortionObject):
             first_eta_col = eta_centers[:, 0]
             first_tth_row = tth_centers[0]
 
+        # The ring angles are already in the lab frame. Only the
+        # sample-frame offset rotates with the stage.
+        origin = instr.tvec + make_sample_rmat(instr.chi, 0.0) @ self.tvec
         for i, tth in enumerate(tths):
             # construct ideal angular coords
             ang_crds_full = np.vstack([np.tile(tth, len(etas)), etas]).T
 
-            # Convert nominal powder angle coords to cartesian
-            # !!! Tricky business; here we must consider _both_ the SAMPLE
-            #     CS origin and anything specified for the XRD COM for the
-            #     overlay.  This is so they get properly mapped back to the
-            #     the proper cartesian coords.
             with switch_xray_source(self.instrument, self.xray_source):
                 xys_full = panel.angles_to_cart(
-                    ang_crds_full, tvec_s=instr.tvec, tvec_c=self.tvec
+                    ang_crds_full,
+                    tvec_s=origin,
+                    apply_distortion=True,
                 )
-
-                # !!! distortion
-                if panel.distortion is not None:
-                    xys_full = panel.distortion.apply_inverse(xys_full)
 
             # skip if ring not on panel
             if len(xys_full) == 0:
@@ -668,6 +665,7 @@ class PowderOverlay(Overlay, PolarDistortionObject):
                         stereo_ang_crds, _ = panel.cart_to_angles(
                             xys,
                             tvec_s=instr.tvec,
+                            apply_distortion=True,
                         )
                         stereo_ij = angles_to_stereo(
                             stereo_ang_crds,

@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QWidget
 
 from hexrd.imageseries import ImageSeries
+from hexrd.utils.panel_buffer import panel_buffer_as_2d_array
 
 from hexrdgui.azimuthal_overlay_manager import AzimuthalOverlayManager
 from hexrdgui.constants import PolarXAxisType, ViewType
@@ -431,8 +432,8 @@ class ImageModeWidget(QObject):
         keys = ['max_tth_ps', 'max_eta_ps', 'min_tth', 'max_tth']
         results = {key: manager.list() for key in keys}
 
-        f = partial(compute_polar_params, **results)
         instr = create_hedm_instrument()
+        f = partial(compute_polar_params, origin=instr.tvec, **results)
         with multiprocessing.Pool() as pool:
             pool.map(f, instr.detectors.values())
 
@@ -647,29 +648,26 @@ def compute_polar_params(
     max_eta_ps: Any,
     min_tth: Any,
     max_tth: Any,
+    origin: np.ndarray,
 ) -> None:
-    # Other than panel, all arguments are lists for appending results
-    # pixel sizes
-    #
-    # FIXME: currently ignoring any non-trivial tvec set on instrument!
-    #        This would get set via the `origin` kwarg
-    max_tth_ps.append(
-        np.power(
-            10,
-            np.round(np.log10(10 * np.degrees(np.median(panel.pixel_tth_gradient())))),
-        )
-    )
-    max_eta_ps.append(
-        np.power(
-            10,
-            np.round(np.log10(10 * np.degrees(np.median(panel.pixel_eta_gradient())))),
-        )
-    )
+    # Legacy dense maps may contain undefined angles and gradients.
+    for gradient, sizes in (
+        (panel.pixel_tth_gradient, max_tth_ps),
+        (panel.pixel_eta_gradient, max_eta_ps),
+    ):
+        step = np.degrees(np.nanmedian(gradient(origin=origin)))
+        sizes.append(np.power(10, np.round(np.log10(10 * step))))
 
-    # tth ranges
-    ptth, peta = panel.pixel_angles()
-    min_tth.append(np.degrees(np.min(ptth)))
-    max_tth.append(np.degrees(np.max(ptth)))
+    ptth, _ = panel.pixel_angles(origin=origin)
+    # Grids have geometric coordinates even in gaps. Do not let them
+    # set the visible angular range, or mutate cached pixel angles.
+    valid = panel_buffer_as_2d_array(panel)
+    if valid.any():
+        min_tth.append(np.degrees(np.nanmin(ptth, where=valid, initial=np.inf)))
+        max_tth.append(np.degrees(np.nanmax(ptth, where=valid, initial=-np.inf)))
+    else:
+        min_tth.append(np.degrees(np.nanmin(ptth)))
+        max_tth.append(np.degrees(np.nanmax(ptth)))
 
 
 def _get_ims_format(ims: ImageSeries) -> str | None:

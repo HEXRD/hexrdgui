@@ -39,7 +39,7 @@ class DisplayPlane:
                     panel.corner_ul,
                 ]
             )
-            tmp = panel.map_to_plane(corners, self.rmat, self.tvec)
+            tmp = panel.map_to_plane(corners, self.rmat, self.tvec, origin=instr.tvec)
             xmin, xmax = np.sort(tmp[:, 0])[[0, -1]]
             ymin, ymax = np.sort(tmp[:, 1])[[0, -1]]
 
