@@ -1,6 +1,4 @@
 from pathlib import Path
-from typing import Any
-
 import numpy as np
 import pytest
 
@@ -45,17 +43,22 @@ def test_settings_that_fail_to_load_are_ignored(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    # PySide6 >= 6.12 reads pickled numpy values back as empty values,
+    # which a later write saved under version 1 (#2110)
     settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
     settings.setValue('settings_version', 1)
+    settings.setValue('config_instrument', {})
     monkeypatch.setattr(hexrdgui.hexrd_config, 'QSettings', lambda: settings)
 
-    def fail(settings: Any) -> dict[str, Any]:
-        raise RuntimeError('Failed to deserialize Python object')
-
     config = HexrdConfig()
-    monkeypatch.setattr(config, '_load_state_from_settings', fail)
+    monkeypatch.setitem(config.config, 'instrument', config.config['instrument'])
 
     # This must not raise, and the reason is printed once events run
     config.load_settings()
     qapp.processEvents()
-    assert 'Settings could not be loaded' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert 'Settings could not be loaded' in out
+    assert "(KeyError: 'beam')" in out
+
+    # The bad settings are cleared, so they can never be saved again
+    assert settings.allKeys() == []
