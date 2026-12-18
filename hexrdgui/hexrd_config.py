@@ -721,10 +721,13 @@ class HexrdConfig(QObject, metaclass=QSingleton):
                 return
 
             state = self._load_state_from_settings(settings)
+            self.load_from_state(state)
         except Exception as e:
             # For example, PySide6 >= 6.12 cannot load the numpy arrays
-            # that version 1 pickled. Ignore the settings. They will be
-            # overwritten the next time we save.
+            # that version 1 pickled, and keeps empty values in their place.
+            # Clear the settings, or the next write (even a window geometry)
+            # saves those empty values, which no version can start with.
+            settings.clear()
             msg = (
                 'Settings could not be loaded, so the default settings are '
                 f'being used. ({type(e).__name__}: {e})'
@@ -732,9 +735,6 @@ class HexrdConfig(QObject, metaclass=QSingleton):
             # Print once the event loop starts, so the messages widget
             # (created later in the main window) shows it.
             QTimer.singleShot(0, lambda: print(msg))
-            return
-
-        self.load_from_state(state)
 
     @property
     def _imported_default_materials(self) -> list[str]:
