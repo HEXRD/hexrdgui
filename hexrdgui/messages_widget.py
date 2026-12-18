@@ -30,7 +30,9 @@ class MessagesWidget(QObject):
     STDOUT_CALL_STACK = [sys.__stdout__]
     STDERR_CALL_STACK = [sys.__stderr__]
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, *, capture_output: bool = True
+    ) -> None:
         super().__init__(parent)
 
         loader = UiLoader()
@@ -43,7 +45,8 @@ class MessagesWidget(QObject):
         # bottom of the QTextEdit.
         self._holding_return = False
 
-        self.capture_output()
+        if capture_output:
+            self.capture_output()
 
         self.setup_connections()
 
@@ -72,19 +75,23 @@ class MessagesWidget(QObject):
         self.update_logging_streams()
 
     def release_output(self) -> None:
+        released = False
         stack = self.STDOUT_CALL_STACK
         if self.stdout_writer in stack:
-            i = stack.index(self.stdout_writer)  # type: ignore[arg-type]
-            sys.stdout = stack[i - 1]  # type: ignore[assignment]
-            stack.pop(i)
+            released = True
+            stack.remove(self.stdout_writer)  # type: ignore[arg-type]
+            if sys.stdout is self.stdout_writer:
+                sys.stdout = stack[-1]  # type: ignore[assignment]
 
         stack = self.STDERR_CALL_STACK
         if self.stderr_writer in stack:
-            i = stack.index(self.stderr_writer)  # type: ignore[arg-type]
-            sys.stderr = stack[i - 1]  # type: ignore[assignment]
-            stack.pop(i)
+            released = True
+            stack.remove(self.stderr_writer)  # type: ignore[arg-type]
+            if sys.stderr is self.stderr_writer:
+                sys.stderr = stack[-1]  # type: ignore[assignment]
 
-        self.update_logging_streams()
+        if released:
+            self.update_logging_streams()
 
     def update_logging_streams(self) -> None:
         HexrdConfig().logging_stdout_stream = sys.stdout

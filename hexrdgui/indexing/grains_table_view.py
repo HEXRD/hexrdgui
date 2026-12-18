@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+import weakref
 
 import numpy as np
 
@@ -39,6 +40,16 @@ class GrainsTableView(QTableView):
         self.pull_spots_allowed = True
         self.can_modify_grains = False
         self._data_model = None
+        # QUiLoader can retain a custom widget's Python wrapper after its
+        # native widget is destroyed. Release the model's arrays at that point.
+        view_ref = weakref.ref(self)
+
+        def release_model() -> None:
+            view = view_ref()
+            if view is not None:
+                view._data_model = None
+
+        self.destroyed.connect(release_model)
         self._tolerances: list[dict[str, float]] = []
         self.selected_tol_id: int | None = -1
 

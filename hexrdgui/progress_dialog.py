@@ -1,4 +1,4 @@
-from PySide6.QtCore import QEvent, QObject, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtGui import QKeyEvent
 
 from hexrdgui.messages_widget import MessagesWidget
@@ -20,7 +20,7 @@ class ProgressDialog(QObject):
             parent,  # type: ignore[arg-type]
         )
 
-        self.messages_widget = MessagesWidget(self.ui)
+        self.messages_widget = MessagesWidget(self.ui, capture_output=False)
         # Disable message widget buttons
         self.messages_widget.allow_copy = False
         self.messages_widget.allow_clear = False
@@ -46,9 +46,18 @@ class ProgressDialog(QObject):
         self.setup_connections()
 
     def setup_connections(self) -> None:
+        self.ui.installEventFilter(self)
         # Show the messages widget if a message is received
         self.messages_widget.message_written.connect(self.show_messages_widget)
         self.ui.cancel_button_box.rejected.connect(self.on_cancel_clicked)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if obj is self.ui:
+            if event.type() == QEvent.Type.Show:
+                self.messages_widget.capture_output()
+            elif event.type() == QEvent.Type.Hide:
+                self.messages_widget.release_output()
+        return super().eventFilter(obj, event)
 
     def on_cancel_clicked(self) -> None:
         if self.close_on_cancel:
@@ -65,7 +74,13 @@ class ProgressDialog(QObject):
         self.messages_widget.clear_text()
 
     def shrink_later(self) -> None:
-        QTimer.singleShot(0, self.ui.adjustSize)
+        QMetaObject.invokeMethod(
+            self, '_adjust_size', Qt.ConnectionType.QueuedConnection
+        )
+
+    @Slot()
+    def _adjust_size(self) -> None:
+        self.ui.adjustSize()
 
     # We are copying some of the functions of QProgressDialog to ease
     # the transition to this...
@@ -106,12 +121,13 @@ class ProgressDialog(QObject):
         self.reset_messages()
         self.ui.hide()
 
+    @Slot()
     def exec(self) -> None:
         self.reset_messages()
         self.ui.exec()
 
     def execlater(self) -> None:
-        QTimer.singleShot(0, lambda: self.exec())
+        QMetaObject.invokeMethod(self, 'exec', Qt.ConnectionType.QueuedConnection)
 
     @property
     def cancel_visible(self) -> bool:

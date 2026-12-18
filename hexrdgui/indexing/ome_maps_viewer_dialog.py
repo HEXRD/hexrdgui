@@ -9,7 +9,7 @@ from matplotlib.figure import Figure
 import numpy as np
 import yaml
 
-from PySide6.QtCore import Signal, SignalInstance, QObject, QTimer, Qt
+from PySide6.QtCore import QMetaObject, Signal, SignalInstance, QObject, Qt, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -206,6 +206,7 @@ class OmeMapsViewerDialog(QObject):
     def reset_internal_config(self) -> None:
         self.config = copy.deepcopy(HexrdConfig().indexing_config)
 
+    @Slot()
     def show(self) -> None:
         self.update_plot()
 
@@ -225,14 +226,18 @@ class OmeMapsViewerDialog(QObject):
 
         # Backstop: clamp again after mapping, once decoration geometry is known
         # (also re-clamps a restored geometry saved on a larger display).
-        QTimer.singleShot(0, lambda: fit_window_to_screen(self.ui, FIT_MARGIN))
+        QMetaObject.invokeMethod(
+            self, '_fit_window_to_screen', Qt.ConnectionType.QueuedConnection
+        )
+
+    @Slot()
+    def _fit_window_to_screen(self) -> None:
+        fit_window_to_screen(self.ui, FIT_MARGIN)
 
     def show_later(self) -> None:
-        # In case this was called in a separate thread (which will
-        # happen if the maps were generated), post the show() to the
-        # event loop. Otherwise, on Mac, the dialog will not move to
-        # the front.
-        QTimer.singleShot(0, lambda: self.show())
+        # Defer showing so the dialog moves to the front on Mac. The context
+        # also cancels this callback if the workflow is disposed before then.
+        QMetaObject.invokeMethod(self, 'show', Qt.ConnectionType.QueuedConnection)
 
     def on_accepted(self) -> None:
         # Update the config just in case...
