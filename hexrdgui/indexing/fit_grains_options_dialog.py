@@ -98,6 +98,8 @@ class FitGrainsOptionsDialog(QObject):
 
         self.ui.apply_min_sfac.clicked.connect(self.apply_min_sfac_to_hkls)
 
+        self.ui.override_eta_mask.toggled.connect(self.override_eta_mask_toggled)
+
         self.ui.set_spots_directory.clicked.connect(self.set_working_dir)
 
         HexrdConfig().overlay_config_changed.connect(self.update_num_hkls)
@@ -133,6 +135,8 @@ class FitGrainsOptionsDialog(QObject):
             self.ui.refit_pixel_scale,
             self.ui.tolerances_view,
             self.ui.threshold,
+            self.ui.override_eta_mask,
+            self.ui.eta_mask,
         ]
         return widgets
 
@@ -274,6 +278,10 @@ class FitGrainsOptionsDialog(QObject):
         config['refit'][1] = self.ui.refit_ome_step_scale.value()
         config['threshold'] = self.ui.threshold.value()
 
+        # None means fit grains uses the find orientations eta mask
+        override = self.ui.override_eta_mask.isChecked()
+        config['eta_mask'] = self.ui.eta_mask.value() if override else None
+
         # The user sets the HKLs manually. Make sure this is set to False to
         # reflect that.
         config['tth_max'] = False
@@ -294,6 +302,12 @@ class FitGrainsOptionsDialog(QObject):
             self.ui.refit_ome_step_scale.setValue(refit[1])
             self.ui.threshold.setValue(config.get('threshold'))
 
+            eta_mask = config.get('eta_mask')
+            self.ui.override_eta_mask.setChecked(eta_mask is not None)
+            self.override_eta_mask_toggled(eta_mask is not None)
+            if eta_mask is not None:
+                self.ui.eta_mask.setValue(eta_mask)
+
             tolerances = config['tolerance']
             self.tolerances_model.update_from_config(tolerances)
 
@@ -310,6 +324,18 @@ class FitGrainsOptionsDialog(QObject):
             self.ui.write_out_spots.setChecked(write_spots)
 
             self.update_num_hkls()
+
+    @property
+    def find_orientations_eta_mask(self) -> float:
+        eta = HexrdConfig().indexing_config['find_orientations'].get('eta', {})
+        # A null mask means no masking
+        return eta.get('mask', 5) or 0.0
+
+    def override_eta_mask_toggled(self, checked: bool) -> None:
+        self.ui.eta_mask.setEnabled(checked)
+        if not checked:
+            # Show the eta mask that fit grains will use
+            self.ui.eta_mask.setValue(self.find_orientations_eta_mask)
 
     def run(self) -> None:
         self.ui.show()

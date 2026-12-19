@@ -247,6 +247,9 @@
       </item>
       <item row="1" column="0">
        <widget class="QLabel" name="eta_mask_label">
+        <property name="toolTip">
+         <string>Exclude reflections within this many degrees of eta = ±90° (near the rotation axis) from the completeness scoring. Seeds may still be found there. The excluded ranges are shaded in the map. Fit grains also uses this eta mask by default.</string>
+        </property>
         <property name="text">
          <string>Mask:</string>
         </property>
@@ -254,6 +257,9 @@
       </item>
       <item row="1" column="1">
        <widget class="ScientificDoubleSpinBox" name="eta_mask">
+        <property name="toolTip">
+         <string>Exclude reflections within this many degrees of eta = ±90° (near the rotation axis) from the completeness scoring. Seeds may still be found there. The excluded ranges are shaded in the map. Fit grains also uses this eta mask by default.</string>
+        </property>
         <property name="keyboardTracking">
          <bool>false</bool>
         </property>

@@ -55,6 +55,7 @@ import hexrdgui.resources.indexing
 
 if TYPE_CHECKING:
     import matplotlib as mpl
+    from matplotlib.patches import Rectangle
 
 
 DEFAULT_FWHM = sigma_to_fwhm
@@ -126,6 +127,8 @@ class OmeMapsViewerDialog(QObject):
         self.color_map_editor.ui.minimum.valueChanged.connect(self.update_config)
 
         self.ui.select_working_dir.pressed.connect(self.select_working_dir)
+        self.ui.eta_mask.valueChanged.connect(self.update_eta_mask_spans)
+        self.ui.eta_mask.valueChanged.connect(self.draw)
 
         self.select_hkls_widget.selection_changed.connect(self.update_config)
 
@@ -620,6 +623,32 @@ class OmeMapsViewerDialog(QObject):
 
         self.draw()
 
+    def clear_eta_mask_spans(self) -> None:
+        for span in getattr(self, '_eta_mask_spans', []):
+            remove_artist(span)
+        self._eta_mask_spans: list[Rectangle] = []
+
+    def update_eta_mask_spans(self) -> None:
+        # Shade the eta ranges that the eta mask excludes from the
+        # completeness scoring. The data underneath stays visible, since
+        # seeds may still be picked there.
+        self.clear_eta_mask_spans()
+        mask = self.ui.eta_mask.value()
+        eta_min, eta_max = sorted(self.extent[:2])
+        for center in (-90, 90):
+            lo = max(center - mask, eta_min)
+            hi = min(center + mask, eta_max)
+            if lo < hi:
+                span = self.ax.axvspan(
+                    lo,
+                    hi,
+                    facecolor=(0.2, 0.4, 1, 0.15),
+                    edgecolor=(0.2, 0.4, 1, 0.6),
+                    hatch='//',
+                    linewidth=0,
+                )
+                self._eta_mask_spans.append(span)
+
     def hkl_index_changed(self) -> None:
         w = self.hand_picked_fibers_widget
         w.current_hkl_index = self.current_hkl_index
@@ -646,6 +675,7 @@ class OmeMapsViewerDialog(QObject):
         self.update_current_fiber_plot()
 
         im.set_extent(self.extent)
+        self.update_eta_mask_spans()
 
         ax.relim()
         ax.autoscale_view()
